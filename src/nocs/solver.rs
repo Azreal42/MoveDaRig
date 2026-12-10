@@ -2039,14 +2039,25 @@ pub fn solve_poses_lm_full(
     {
         let c_v = p_fg.size()[1];
         if cfg.silhouette_lm_weight > 0.0 && c_v >= 2 {
-            let (d_fg, gx_fg, gy_fg) = compute_fg_dist_field(p_fg, 12);
+            let (d_fg, gx_fg, gy_fg) = compute_fg_dist_field(p_fg, 32);
             let v_cnt = rig.vertices.size()[0];
             let step = (v_cnt / 192).max(1);
-            let v_sub = rig.vertices.slice(0, 0, v_cnt, step);
-            let si_sub = rig.skin_indices.slice(0, 0, v_cnt, step);
-            let sw_sub = rig.skin_weights.slice(0, 0, v_cnt, step);
+            let v_sub_m = rig.vertices.slice(0, 0, v_cnt, step).to_kind(kind);
+            let si_sub_m = rig.skin_indices.slice(0, 0, v_cnt, step);
+            let sw_sub_m = rig.skin_weights.slice(0, 0, v_cnt, step).to_kind(kind);
+            // Include all J rest joint centers so short/thin extremities always receive
+            // multi-view visual-hull silhouette coverage regardless of mesh vertex density.
+            let k_s = si_sub_m.size()[1];
+            let j_si = Tensor::arange(j, (Kind::Int64, dev))
+                .unsqueeze(1)
+                .expand([j, k_s], false)
+                .contiguous();
+            let j_sw = Tensor::zeros([j, k_s], (kind, dev));
+            let _ = j_sw.select(1, 0).fill_(1.0);
+            let v_sub = Tensor::cat(&[&v_sub_m, &rig.rest_joints.to_kind(kind)], 0);
+            let si_sub = Tensor::cat(&[&si_sub_m, &j_si], 0);
+            let sw_sub = Tensor::cat(&[&sw_sub_m, &j_sw], 0);
             let p_s = v_sub.size()[0];
-            let k_s = si_sub.size()[1];
             sil_data = Some((
                 d_fg,
                 gx_fg,
@@ -3295,7 +3306,10 @@ pub fn solve_video_lm_full(
         12.0
     };
     let seq_cfg = SolverConfig {
-        temporal_weight: w_temp,
+        // Light causal warm-start prevents 180° local-minima snaps without introducing
+        // first-order lag that attenuates fast distal limb peaks (e.g. rearing knees, walk strides);
+        // zero-phase bidirectional midpoint passes + manifold RTS below handle smoothing.
+        temporal_weight: w_temp * 0.25,
         ground_floor_weight: 0.0,
         foot_plant_weight: 0.0,
         ..cfg

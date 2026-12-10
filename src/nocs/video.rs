@@ -11,7 +11,7 @@ use super::{
     },
     joint_prior::{
         compute_joint_obs_ratio, extract_rig_graph_descriptors, jw_to_root_rel_pose,
-        phys_rot_to_local_rot,
+        mirror_rig_graph_descriptors_x, mirror_x_mat, mirror_x_vec, phys_rot_to_local_rot,
     },
     model::NocsPoseNet,
     postprocess::{
@@ -1955,177 +1955,206 @@ pub fn infer_paired_sequence(
     let mut p_pconf_opt: Option<Tensor> = None;
     if use_jp {
         if let (Some(jp_mod), Some(cap)) = (model.joint_prior.as_ref(), prior_cap.as_ref()) {
-            if !cap.do_x_mirror {
-                let rig_desc = extract_rig_graph_descriptors(rig, &jp_mod.cfg);
-                let (_, jw_stage1) = fk_from_matrices(rig, &j_rot, Some(&g_rot), Some(&g_t));
-                let (init_r_rel, init_p_rel, root_r_phys) =
-                    jw_to_root_rel_pose(rig, &rig_desc, &jw_stage1);
-                let obs_ratio_all = compute_joint_obs_ratio(rig, &corr, cfg.solver_cfg);
+            let rig_desc = extract_rig_graph_descriptors(rig, &jp_mod.cfg);
+            let net_desc = if cap.do_x_mirror {
+                Some(mirror_rig_graph_descriptors_x(rig, &rig_desc, &jp_mod.cfg))
+            } else {
+                None
+            };
+            let desc_in = net_desc.as_ref().unwrap_or(&rig_desc);
+            let (_, jw_stage1) = fk_from_matrices(rig, &j_rot, Some(&g_rot), Some(&g_t));
+            let (init_r_rel_w, init_p_rel_w, root_r_phys_w) =
+                jw_to_root_rel_pose(rig, &rig_desc, &jw_stage1);
+            let (init_r_rel, init_p_rel, root_r_phys) = if cap.do_x_mirror {
+                (
+                    mirror_x_mat(&init_r_rel_w),
+                    mirror_x_vec(&init_p_rel_w),
+                    mirror_x_mat(&root_r_phys_w),
+                )
+            } else {
+                (init_r_rel_w, init_p_rel_w, root_r_phys_w.shallow_clone())
+            };
+            let obs_ratio_all = compute_joint_obs_ratio(rig, &corr, cfg.solver_cfg);
 
-                let j_n = rig.joint_nodes.size()[0];
-                let (win_jp, stride_jp) = (16i64, 8i64);
-                let r_rel_acc = Tensor::zeros([t_len, j_n, 3, 3], (Kind::Float, dev));
-                let pos_rel_acc = Tensor::zeros([t_len, j_n, 3], (Kind::Float, dev));
-                let lsr_acc = Tensor::zeros([t_len, j_n], (Kind::Float, dev));
-                let lsp_acc = Tensor::zeros([t_len, j_n], (Kind::Float, dev));
-                let cnt_jp = Tensor::zeros([t_len, 1], (Kind::Float, dev));
+            let j_n = rig.joint_nodes.size()[0];
+            let (win_jp, stride_jp) = (16i64, 8i64);
+            let r_rel_acc = Tensor::zeros([t_len, j_n, 3, 3], (Kind::Float, dev));
+            let pos_rel_acc = Tensor::zeros([t_len, j_n, 3], (Kind::Float, dev));
+            let lsr_acc = Tensor::zeros([t_len, j_n], (Kind::Float, dev));
+            let lsp_acc = Tensor::zeros([t_len, j_n], (Kind::Float, dev));
+            let cnt_jp = Tensor::zeros([t_len, 1], (Kind::Float, dev));
 
-                let mut s_j = 0i64;
-                while s_j < t_len {
-                    let mut e_j = (s_j + win_jp).min(t_len);
-                    if e_j - s_j < 4 && s_j > 0 {
-                        s_j = (t_len - win_jp).max(0);
-                        e_j = t_len;
-                    }
-                    let b_j = e_j - s_j;
-                    let jp_w = jp_mod.forward(
-                        &cap.q_tokens.narrow(0, s_j, b_j),
-                        &rig_desc,
-                        Some(&root_r_phys.narrow(0, s_j, b_j)),
-                        Some(&init_r_rel.narrow(0, s_j, b_j)),
-                        Some(&init_p_rel.narrow(0, s_j, b_j)),
-                        Some(&obs_ratio_all.narrow(0, s_j, b_j)),
-                        Some(&cap.pred_nocs.narrow(0, s_j, b_j)),
-                        Some(&cap.pred_z.narrow(0, s_j, b_j)),
-                        Some(&cap.pred_fg.narrow(0, s_j, b_j)),
-                        Some(&cap.q_plk.narrow(0, s_j, b_j)),
-                        cfg.temporal && b_j > 1,
-                    )?;
-                    let _ = r_rel_acc
-                        .narrow(0, s_j, b_j)
-                        .g_add_(&jp_w.r_root_rel.to_kind(Kind::Float));
-                    let _ = pos_rel_acc
-                        .narrow(0, s_j, b_j)
-                        .g_add_(&jp_w.pos_root_rel.to_kind(Kind::Float));
-                    let _ = lsr_acc
-                        .narrow(0, s_j, b_j)
-                        .g_add_(&jp_w.log_sigma_rot.to_kind(Kind::Float));
-                    let _ = lsp_acc
-                        .narrow(0, s_j, b_j)
-                        .g_add_(&jp_w.log_sigma_pos.to_kind(Kind::Float));
-                    let _ = cnt_jp.narrow(0, s_j, b_j).g_add_scalar_(1.0);
-                    if e_j >= t_len {
-                        break;
-                    }
-                    s_j += stride_jp;
+            let mut s_j = 0i64;
+            while s_j < t_len {
+                let mut e_j = (s_j + win_jp).min(t_len);
+                if e_j - s_j < 4 && s_j > 0 {
+                    s_j = (t_len - win_jp).max(0);
+                    e_j = t_len;
                 }
-
-                // Exact polar SVD mean on SO(3) in root-relative frame -> analytic local rotations
-                let cnt_safe = cnt_jp.clamp_min(1.0);
-                let r_mean_raw = r_rel_acc / cnt_safe.view([t_len, 1, 1, 1]);
-                let (u_m, _, v_m) = r_mean_raw.svd(false, true);
-                let vh_m = v_m.transpose(-1, -2);
-                let det_m = Tensor::linalg_det(&u_m.matmul(&vh_m));
-                let sgn_m = Tensor::ones([t_len, j_n, 3], (Kind::Float, dev));
-                let neg_1 = Tensor::full_like(&det_m, -1.0);
-                let pos_1 = Tensor::ones_like(&det_m);
-                let _ = sgn_m
-                    .select(-1, 2)
-                    .copy_(&neg_1.where_self(&det_m.lt(0.0), &pos_1));
-                let r_rel_mean = (u_m * sgn_m.unsqueeze(-2)).matmul(&vh_m);
-                let p_jrot = phys_rot_to_local_rot(&rig_desc, &r_rel_mean);
-                let pos_rel_mean = pos_rel_acc / cnt_safe.unsqueeze(-1);
-                let p_jpos = pos_rel_mean
-                    .matmul(&root_r_phys.to_kind(Kind::Float).transpose(-1, -2))
-                    * rig.mesh_scale;
-                let p_rconf = (-(lsr_acc / &cnt_safe)).sigmoid();
-                let p_pconf = (-(lsp_acc / &cnt_safe)).sigmoid();
-
-                // Fast warm-started Stage-2 LM refinement integrating completed occluded joints
-                let ref_cfg = SolverConfig {
-                    lm_iters: cfg.solver_cfg.lm_iters.min(8),
-                    coarse_huber_mult: 1.0,
-                    temporal_weight: if cfg.temporal && t_len > 1 {
-                        if cfg.solver_cfg.temporal_weight > 0.0 {
-                            cfg.solver_cfg.temporal_weight
-                        } else {
-                            10.0
-                        }
-                    } else {
-                        0.0
-                    },
-                    ..cfg.solver_cfg
-                };
-                let n_passes = if cfg.temporal && t_len > 1 { 2 } else { 1 };
-                for _ in 0..n_passes {
-                    let mid_r = if cfg.temporal && t_len > 1 {
-                        let prev_r = Tensor::cat(
-                            &[&j_rot.narrow(0, 0, 1), &j_rot.narrow(0, 0, t_len - 1)],
-                            0,
-                        );
-                        let next_r = Tensor::cat(
-                            &[&j_rot.narrow(0, 1, t_len - 1), &j_rot.narrow(0, t_len - 1, 1)],
-                            0,
-                        );
-                        Some(prev_r.matmul(&rodrigues_exp(
-                            &(so3_log(&prev_r.transpose(-1, -2).matmul(&next_r)) * 0.5),
-                        )))
-                    } else {
-                        None
-                    };
-                    let (mut j_ch, mut g_ch, mut t_ch) = (Vec::new(), Vec::new(), Vec::new());
-                    let mut cs = 0i64;
-                    while cs < t_len {
-                        let ce = (cs + 64).min(t_len);
-                        let cl = ce - cs;
-                        let mid_sl = mid_r.as_ref().map(|m| m.narrow(0, cs, cl));
-                        let (jc, gc, tc) = solve_poses_lm_full(
-                            rig,
-                            &corr.narrow_batch(cs, cl),
-                            ref_cfg,
-                            Some(&j_rot.narrow(0, cs, cl)),
-                            Some(&g_rot.narrow(0, cs, cl)),
-                            Some(&g_t.narrow(0, cs, cl)),
-                            mid_sl.as_ref(),
-                            None,
-                            None,
-                            None,
-                            None,
-                            Some(&p_jrot.narrow(0, cs, cl)),
-                            Some(&p_rconf.narrow(0, cs, cl)),
-                            Some(&p_jpos.narrow(0, cs, cl)),
-                            Some(&p_pconf.narrow(0, cs, cl)),
-                        )?;
-                        j_ch.push(jc);
-                        g_ch.push(gc);
-                        t_ch.push(tc);
-                        cs = ce;
-                    }
-                    j_rot = Tensor::cat(&j_ch, 0);
-                    g_rot = Tensor::cat(&g_ch, 0);
-                    g_t = Tensor::cat(&t_ch, 0);
+                let b_j = e_j - s_j;
+                let jp_w = jp_mod.forward(
+                    &cap.q_tokens.narrow(0, s_j, b_j),
+                    desc_in,
+                    Some(&root_r_phys.narrow(0, s_j, b_j)),
+                    Some(&init_r_rel.narrow(0, s_j, b_j)),
+                    Some(&init_p_rel.narrow(0, s_j, b_j)),
+                    Some(&obs_ratio_all.narrow(0, s_j, b_j)),
+                    Some(&cap.pred_nocs.narrow(0, s_j, b_j)),
+                    Some(&cap.pred_z.narrow(0, s_j, b_j)),
+                    Some(&cap.pred_fg.narrow(0, s_j, b_j)),
+                    Some(&cap.q_plk.narrow(0, s_j, b_j)),
+                    cfg.temporal && b_j > 1,
+                )?;
+                let _ = r_rel_acc
+                    .narrow(0, s_j, b_j)
+                    .g_add_(&jp_w.r_root_rel.to_kind(Kind::Float));
+                let _ = pos_rel_acc
+                    .narrow(0, s_j, b_j)
+                    .g_add_(&jp_w.pos_root_rel.to_kind(Kind::Float));
+                let _ = lsr_acc
+                    .narrow(0, s_j, b_j)
+                    .g_add_(&jp_w.log_sigma_rot.to_kind(Kind::Float));
+                let _ = lsp_acc
+                    .narrow(0, s_j, b_j)
+                    .g_add_(&jp_w.log_sigma_pos.to_kind(Kind::Float));
+                let _ = cnt_jp.narrow(0, s_j, b_j).g_add_scalar_(1.0);
+                if e_j >= t_len {
+                    break;
                 }
-
-                if cfg.temporal && cfg.solver_cfg.rts_smooth && t_len > 2 {
-                    let (trans_prec, joint_prec) = video_observation_precision(rig, &corr);
-                    let is_mono_s = corr
-                        .pred_fg
-                        .as_ref()
-                        .map(|f| f.size()[1] == 1)
-                        .unwrap_or(false)
-                        || cfg.monocular;
-                    let q_t = cfg
-                        .solver_cfg
-                        .rts_q_trans
-                        .unwrap_or(if is_mono_s { 0.20 } else { 1.0 });
-                    let q_r = cfg
-                        .solver_cfg
-                        .rts_q_rot
-                        .unwrap_or(if is_mono_s { 0.30 } else { 1.0 });
-                    let sc_m = rig.mesh_scale.max(1e-4);
-                    g_t = rts_smooth_cv(
-                        &(&g_t / sc_m),
-                        &trans_prec.unsqueeze(-1).expand([t_len, 3], false),
-                        q_t,
-                    ) * sc_m;
-                    j_rot = rts_smooth_so3_manifold(&j_rot, &joint_prec, q_r, 4);
-                }
-
-                p_jrot_opt = Some(p_jrot);
-                p_rconf_opt = Some(p_rconf);
-                p_jpos_opt = Some(p_jpos);
-                p_pconf_opt = Some(p_pconf);
+                s_j += stride_jp;
             }
+
+            // Exact polar SVD mean on SO(3) in root-relative frame -> analytic local rotations
+            let cnt_safe = cnt_jp.clamp_min(1.0);
+            let r_mean_raw = r_rel_acc / cnt_safe.view([t_len, 1, 1, 1]);
+            let (u_m, _, v_m) = r_mean_raw.svd(false, true);
+            let vh_m = v_m.transpose(-1, -2);
+            let det_m = Tensor::linalg_det(&u_m.matmul(&vh_m));
+            let sgn_m = Tensor::ones([t_len, j_n, 3], (Kind::Float, dev));
+            let neg_1 = Tensor::full_like(&det_m, -1.0);
+            let pos_1 = Tensor::ones_like(&det_m);
+            let _ = sgn_m
+                .select(-1, 2)
+                .copy_(&neg_1.where_self(&det_m.lt(0.0), &pos_1));
+            let r_rel_mean_net = (u_m * sgn_m.unsqueeze(-2)).matmul(&vh_m);
+            let pos_rel_mean_net = pos_rel_acc / cnt_safe.unsqueeze(-1);
+            let (r_rel_mean, pos_rel_mean) = if cap.do_x_mirror {
+                (
+                    mirror_x_mat(&r_rel_mean_net),
+                    mirror_x_vec(&pos_rel_mean_net),
+                )
+            } else {
+                (r_rel_mean_net, pos_rel_mean_net)
+            };
+            let p_jrot = phys_rot_to_local_rot(&rig_desc, &r_rel_mean);
+            let p_jpos = pos_rel_mean
+                .matmul(&root_r_phys_w.to_kind(Kind::Float).transpose(-1, -2))
+                * rig.mesh_scale;
+            let raw_rconf = (-(lsr_acc / &cnt_safe)).sigmoid();
+            let raw_pconf = (-(lsp_acc / &cnt_safe)).sigmoid();
+            // In stereo (V>=2), gate P3 completion strictly to under-observed/occluded joints
+            // so well-triangulated joints (obs_ratio == 1) remain 100% driven by stereo geometry.
+            let (p_rconf, p_pconf) = if !cfg.monocular {
+                let occ_gate = (-&obs_ratio_all + 1.0).clamp(0.0, 1.0).square();
+                (raw_rconf * &occ_gate, raw_pconf * &occ_gate)
+            } else {
+                (raw_rconf, raw_pconf)
+            };
+
+            // Fast warm-started Stage-2 LM refinement integrating completed occluded joints
+            let ref_cfg = SolverConfig {
+                lm_iters: cfg.solver_cfg.lm_iters.min(8),
+                coarse_huber_mult: 1.0,
+                temporal_weight: if cfg.temporal && t_len > 1 {
+                    if cfg.solver_cfg.temporal_weight > 0.0 {
+                        cfg.solver_cfg.temporal_weight
+                    } else {
+                        10.0
+                    }
+                } else {
+                    0.0
+                },
+                ..cfg.solver_cfg
+            };
+            let n_passes = if cfg.temporal && t_len > 1 { 2 } else { 1 };
+            for _ in 0..n_passes {
+                let mid_r = if cfg.temporal && t_len > 1 {
+                    let prev_r = Tensor::cat(
+                        &[&j_rot.narrow(0, 0, 1), &j_rot.narrow(0, 0, t_len - 1)],
+                        0,
+                    );
+                    let next_r = Tensor::cat(
+                        &[&j_rot.narrow(0, 1, t_len - 1), &j_rot.narrow(0, t_len - 1, 1)],
+                        0,
+                    );
+                    Some(prev_r.matmul(&rodrigues_exp(
+                        &(so3_log(&prev_r.transpose(-1, -2).matmul(&next_r)) * 0.5),
+                    )))
+                } else {
+                    None
+                };
+                let (mut j_ch, mut g_ch, mut t_ch) = (Vec::new(), Vec::new(), Vec::new());
+                let mut cs = 0i64;
+                while cs < t_len {
+                    let ce = (cs + 64).min(t_len);
+                    let cl = ce - cs;
+                    let mid_sl = mid_r.as_ref().map(|m| m.narrow(0, cs, cl));
+                    let (jc, gc, tc) = solve_poses_lm_full(
+                        rig,
+                        &corr.narrow_batch(cs, cl),
+                        ref_cfg,
+                        Some(&j_rot.narrow(0, cs, cl)),
+                        Some(&g_rot.narrow(0, cs, cl)),
+                        Some(&g_t.narrow(0, cs, cl)),
+                        mid_sl.as_ref(),
+                        None,
+                        None,
+                        None,
+                        None,
+                        Some(&p_jrot.narrow(0, cs, cl)),
+                        Some(&p_rconf.narrow(0, cs, cl)),
+                        Some(&p_jpos.narrow(0, cs, cl)),
+                        Some(&p_pconf.narrow(0, cs, cl)),
+                    )?;
+                    j_ch.push(jc);
+                    g_ch.push(gc);
+                    t_ch.push(tc);
+                    cs = ce;
+                }
+                j_rot = Tensor::cat(&j_ch, 0);
+                g_rot = Tensor::cat(&g_ch, 0);
+                g_t = Tensor::cat(&t_ch, 0);
+            }
+
+            if cfg.temporal && cfg.solver_cfg.rts_smooth && t_len > 2 {
+                let (trans_prec, joint_prec) = video_observation_precision(rig, &corr);
+                let is_mono_s = corr
+                    .pred_fg
+                    .as_ref()
+                    .map(|f| f.size()[1] == 1)
+                    .unwrap_or(false)
+                    || cfg.monocular;
+                let q_t = cfg
+                    .solver_cfg
+                    .rts_q_trans
+                    .unwrap_or(if is_mono_s { 0.20 } else { 1.0 });
+                let q_r = cfg
+                    .solver_cfg
+                    .rts_q_rot
+                    .unwrap_or(if is_mono_s { 0.30 } else { 1.0 });
+                let sc_m = rig.mesh_scale.max(1e-4);
+                g_t = rts_smooth_cv(
+                    &(&g_t / sc_m),
+                    &trans_prec.unsqueeze(-1).expand([t_len, 3], false),
+                    q_t,
+                ) * sc_m;
+                j_rot = rts_smooth_so3_manifold(&j_rot, &joint_prec, q_r, 4);
+            }
+
+            p_jrot_opt = Some(p_jrot);
+            p_rconf_opt = Some(p_rconf);
+            p_jpos_opt = Some(p_jpos);
+            p_pconf_opt = Some(p_pconf);
         }
     }
 

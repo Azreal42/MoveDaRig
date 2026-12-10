@@ -302,6 +302,77 @@ pub fn extract_rig_graph_descriptors(
     }
 }
 
+/// Negate world-X coordinate (`M_x = diag(-1, 1, 1)`) of any `[..., 3]` tensor.
+pub fn mirror_x_vec(v: &Tensor) -> Tensor {
+    let out = v.copy();
+    let neg_x = -out.select(-1, 0);
+    let _ = out.select(-1, 0).copy_(&neg_x);
+    out
+}
+
+/// Exact `O(3)` conjugation of proper rotation `[..., 3, 3]` by `M_x = diag(-1, 1, 1)`:
+/// `R' = M_x R M_x` (preserves `det(R') = +1` in `SO(3)`).
+pub fn mirror_x_mat(r: &Tensor) -> Tensor {
+    let s = Tensor::from_slice(&[-1.0f32, 1.0, 1.0])
+        .to_device(r.device())
+        .to_kind(r.kind());
+    let nd = r.dim();
+    let mut sh_r = vec![1i64; nd];
+    sh_r[nd - 2] = 3;
+    let mut sh_c = vec![1i64; nd];
+    sh_c[nd - 1] = 3;
+    r * s.view(sh_r.as_slice()) * s.view(sh_c.as_slice())
+}
+
+/// Exact world-X reflection of `RigGraphDescriptors` matching `canonical.mirrored` (`do_x_mirror`).
+pub fn mirror_rig_graph_descriptors_x(
+    rig: &PreparedNocsRig,
+    desc: &RigGraphDescriptors,
+    cfg: &JointPriorConfig,
+) -> RigGraphDescriptors {
+    let _ng = tch::no_grad_guard();
+    let dev = rig.rest_joints.device();
+    let inv_scale = 1.0 / rig.mesh_scale.max(1e-4);
+    let rest_j_f = rig.rest_joints.to_kind(Kind::Float);
+    let rest_nocs_j = (&rest_j_f - rig.mesh_center.to_kind(Kind::Float).unsqueeze(0)) * inv_scale;
+    let rest_nocs_m = mirror_x_vec(&rest_nocs_j);
+
+    let p_gather_idx: Vec<i64> = rig
+        .joint_parents
+        .iter()
+        .enumerate()
+        .map(|(j, &p)| if p >= 0 { p } else { j as i64 })
+        .collect();
+    let parent_pos_m =
+        rest_nocs_m.index_select(0, &Tensor::from_slice(&p_gather_idx).to_device(dev));
+    let rest_off_m = &rest_nocs_m - &parent_pos_m;
+
+    let f_pos_m = fourier_encode_3d(&rest_nocs_m, cfg.pos_fourier_freqs);
+    let f_off_m = fourier_encode_3d(&rest_off_m, cfg.off_fourier_freqs);
+    let prefix_w = f_pos_m.size()[1] + f_off_m.size()[1];
+    let total_w = desc.joint_feats.size()[1];
+    let tail = desc
+        .joint_feats
+        .narrow(1, prefix_w, total_w - prefix_w)
+        .copy();
+    let neg_sym = -tail.select(1, tail.size()[1] - 1);
+    let _ = tail.select(1, tail.size()[1] - 1).copy_(&neg_sym);
+    let joint_feats = Tensor::cat(&[&f_pos_m, &f_off_m, &tail], -1);
+
+    RigGraphDescriptors {
+        joint_feats,
+        rest_pos_rel: mirror_x_vec(&desc.rest_pos_rel),
+        graph_dist: desc.graph_dist.shallow_clone(),
+        local_mask: desc.local_mask.shallow_clone(),
+        bilat_mask: desc.bilat_mask.shallow_clone(),
+        root_idx: desc.root_idx,
+        nonroot_mask: desc.nonroot_mask.shallow_clone(),
+        rest_frame_ortho: desc.rest_frame_ortho.shallow_clone(),
+        rest_world_ortho: desc.rest_world_ortho.shallow_clone(),
+        parent_idx: desc.parent_idx.shallow_clone(),
+    }
+}
+
 /// Extract root-relative bone-axis-invariant `(R_root_rel [B,J,3,3], p_root_rel [B,J,3], R_root_phys [B,3,3])`.
 pub fn jw_to_root_rel_pose(
     rig: &PreparedNocsRig,

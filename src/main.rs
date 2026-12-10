@@ -237,18 +237,19 @@ fn cmd_infer(args: &[String]) -> Result<(), String> {
 
     let has_jp = model.joint_prior.is_some();
     let solver_cfg = SolverConfig {
-        reg_nonroot: 2.0,
-        reg_unobserved: 10.0,
+        reg_nonroot: if monocular { 2.0 } else { 0.35 },
+        reg_unobserved: if monocular { 10.0 } else { 3.0 },
         weight_2d: 10.0,
         weight_3d: if monocular { 0.10 } else { 0.0 },
-        temporal_weight: 15.0,
+        silhouette_lm_weight: if monocular { 20.0 } else { 40.0 },
+        temporal_weight: if monocular { 15.0 } else { 4.0 },
         rts_smooth,
         mono_centered_depth: monocular,
         mono_ray_space_2d: monocular,
         mono_global_depth_weight: 0.02,
         mono_silhouette_weight: mono_sil_weight.unwrap_or(if monocular { 0.4 } else { 0.0 }),
-        joint_prior_rot_weight: jp_rot_weight.unwrap_or(if monocular && has_jp { 4.0 } else { 0.0 }),
-        joint_prior_pos_weight: jp_pos_weight.unwrap_or(if monocular && has_jp { 1.5 } else { 0.0 }),
+        joint_prior_rot_weight: jp_rot_weight.unwrap_or(if has_jp { 4.0 } else { 0.0 }),
+        joint_prior_pos_weight: jp_pos_weight.unwrap_or(if has_jp { 1.5 } else { 0.0 }),
         ..SolverConfig::default()
     };
 
