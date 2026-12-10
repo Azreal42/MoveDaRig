@@ -1,0 +1,31 @@
+[package]
+name = "movedarig"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.89"
+description = "MoveDaRig: Zero-shot rig-agnostic 3D skeletal motion recovery in pure Rust + CUDA"
+repository = "https://github.com/Azreal42/MoveDaRig"
+homepage = "https://azreal42.github.io/MoveDaRig/"
+readme = "README.md"
+
+[lib]
+name = "movedarig"
+path = "src/lib.rs"
+
+[[bin]]
+name = "movedarig"
+path = "src/main.rs"
+
+[dependencies]
+tch = { git = "https://github.com/LaurentMazare/tch-rs", rev = "fde04c49b3e99ce298f401e83aa16705c0ae600d" }
+torch-sys = { git = "https://github.com/LaurentMazare/tch-rs", rev = "fde04c49b3e99ce298f401e83aa16705c0ae600d" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+sha2 = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+zip = { version = "9.1.3", default-features = false, features = ["deflate-flate2"] }
+ureq = { version = "3.5.0", default-features = false, features = ["rustls"] }
+mimalloc = "0.1.52"
+
+[build-dependencies]
+cc = "1.10"

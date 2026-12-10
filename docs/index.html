@@ -1,0 +1,2201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MoveDaRig — Rig-Agnostic Articulated 3D Pose Estimation</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --background: #f8fafc;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --foreground: #0f172a;
+      --muted-foreground: #475569;
+      --primary: #2563eb;
+      --chart-1: #2563eb;
+      --chart-2: #0891b2;
+      --chart-3: #7c3aed;
+      --chart-4: #d97706;
+      --success: #15803d;
+      --warning: #b45309;
+      --error: #dc2626;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #0b1120;
+        --card: #111827;
+        --border: #1e293b;
+        --foreground: #f1f5f9;
+        --muted-foreground: #94a3b8;
+        --primary: #60a5fa;
+        --chart-1: #60a5fa;
+        --chart-2: #22d3ee;
+        --chart-3: #a78bfa;
+        --chart-4: #fbbf24;
+        --success: #4ade80;
+        --warning: #fbbf24;
+        --error: #f87171;
+      }
+    }
+    .paper-prose { line-height: 1.68; }
+    .fig-card { break-inside: avoid; }
+    .eq-box { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    @media print {
+      .no-print { display: none !important; }
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <article class="max-w-5xl mx-auto px-4 sm:px-8 py-8 space-y-12 min-w-0">
+
+    <!-- ================================================================ -->
+    <!-- PAPER TITLE & ABSTRACT                                           -->
+    <!-- ================================================================ -->
+    <header class="space-y-5 text-center border-b border-[var(--border)] pb-8">
+      <div class="space-y-3 max-w-4xl mx-auto">
+        <div class="text-xs font-mono uppercase tracking-widest text-[var(--muted-foreground)]">
+          Technical Architecture Overview
+        </div>
+        <h1 class="text-2xl sm:text-3xl font-bold tracking-tight leading-snug">
+          MoveDaRig: Rig-Agnostic Articulated 3D Pose Estimation via Dense Canonical Surface Correspondences
+        </h1>
+        <p class="text-sm text-[var(--muted-foreground)] max-w-3xl mx-auto">
+          Zero-shot transfer of calibrated monocular or stereo video motion onto arbitrary rigged 3D characters — without per-asset training or fixed skeletal templates.
+        </p>
+        <div class="flex flex-wrap items-center justify-center gap-2.5 pt-2 no-print">
+          <a href="https://github.com/Azreal42/MoveDaRig" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--foreground)] text-[var(--background)] hover:opacity-90 transition">
+            GitHub (Rust + CUDA Inference)
+          </a>
+          <a href="https://huggingface.co/Azreal42/MoveDaRig" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">
+            HuggingFace Weights (safetensors)
+          </a>
+          <a href="#sec-demos" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--primary)] text-[var(--primary)] bg-[var(--card)] hover:opacity-90 transition">
+            Live Zero-Shot Demos ↓
+          </a>
+        </div>
+      </div>
+
+      <div class="text-left max-w-4xl mx-auto bg-[var(--card)] border border-[var(--border)] rounded-xl p-5 space-y-2.5">
+        <div class="text-xs font-bold uppercase tracking-wider text-[var(--muted-foreground)]">Abstract</div>
+        <p class="text-sm paper-prose text-[var(--foreground)]">
+          Conventional 3D pose estimators regress rotations tied to a fixed skeletal template and break on characters with arbitrary bone hierarchies, limb counts, tails, or wings. <strong>MoveDaRig</strong> decouples visual perception from skeletal kinematics. Given calibrated monocular or stereo video and two canonical rest renders of any rigged 3D character, a dual-backbone Transformer (<strong>DINOv3</strong> + frozen <strong>V-JEPA 2.1</strong>) predicts dense per-pixel canonical surface coordinates (<strong>NOCS</strong>), relative depth, and uncertainty. An analytical <strong>Levenberg-Marquardt</strong> solver — paired with a rig-agnostic kinematic completion prior and manifold RTS smoothing — recovers exact <code>so(3)</code> joint trajectories under FK/LBS, transferring motion zero-shot to unseen creatures without per-asset training or bone names.
+        </p>
+      </div>
+
+      <!-- Quick TOC -->
+      <nav class="flex flex-wrap items-center justify-center gap-2 text-xs font-mono no-print">
+        <a href="#sec-demos" class="px-2.5 py-1 rounded-md border border-[var(--primary)] text-[var(--primary)] bg-[var(--card)] hover:opacity-90 transition">Demos</a>
+        <a href="#sec-overview" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">1. Overview</a>
+        <a href="#sec-network" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">2. Correspondence Network</a>
+        <a href="#sec-solver" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">3. Solver, Cascade &amp; Losses</a>
+        <a href="#sec-mono-prior" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">4. Monocular Prior &amp; IFT</a>
+        <a href="#sec-post-inference" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">5. Post-Inference &amp; RTS</a>
+        <a href="#sec-experiments" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">6. Experimental Setup &amp; Compute</a>
+        <a href="#sec-results" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">7. Zero-Shot Results</a>
+        <a href="#sec-comparison" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">8. Comparison</a>
+        <a href="#sec-conclusion" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">9. Conclusion &amp; Next Steps</a>
+        <a href="#app-nocs" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">App. A: NOCS</a>
+        <a href="#app-plucker" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">App. B: Plücker Rays</a>
+        <a href="#app-lm" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">App. C: LM vs. Alternatives</a>
+      </nav>
+    </header>
+
+    <!-- ================================================================ -->
+    <!-- ZERO-SHOT SHOWCASE VIDEOS (PURE RUST + CUDA INFERENCE)           -->
+    <!-- ================================================================ -->
+    <section id="sec-demos" class="space-y-4">
+      <div class="space-y-1.5">
+        <h2 class="text-lg font-bold tracking-tight">Zero-Shot Inference Showcase (Pure Rust + CUDA)</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          All three examples below are unseen CC0 characters driven <strong>zero-shot</strong> by the single unified MoveDaRig model (<code>model_p4_mono.safetensors</code>) running our native Rust + CUDA runtime — zero per-asset training, zero bone-name heuristics, and zero Python at inference time. Left: calibrated input views; right: recovered 3D skeletal animation rendered from an unseen 3/4 camera.
+        </p>
+      </div>
+
+      <div class="space-y-5">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-sm font-semibold">1. Quadruped Wolf Galloping — Stereo (<code>V = 2</code>)</span>
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--primary)]">47 joints · Stereo Cascade + RTS</span>
+          </div>
+          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
+            <source src="demos/wolf_run_stereo.mp4" type="video/mp4" />
+          </video>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-sm font-semibold">2. Biped Knight Walking &amp; Sword Strike — Stereo (<code>V = 2</code>)</span>
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--primary)]">23 joints · Stereo Cascade + RTS</span>
+          </div>
+          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
+            <source src="demos/knight_walk_attack_stereo.mp4" type="video/mp4" />
+          </video>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-sm font-semibold">3. Quadruped Horse Rearing — Monocular (<code>V = 1</code>, Side View)</span>
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--chart-3)]">46 joints · Monocular P1 + P3 + P4 Prior</span>
+          </div>
+          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
+            <source src="demos/horse_rear_mono.mp4" type="video/mp4" />
+          </video>
+        </div>
+      </div>
+
+      <div class="pt-3 space-y-1.5">
+        <h3 class="text-sm font-bold tracking-tight text-[var(--foreground)]">Exotic Creatures on AI-Generated Stereo Video (AnyMove Benchmark Assets, Zero-Shot)</h3>
+        <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+          Zero-shot transfer directly on AI-generated stereo videos from the AnyMove benchmark — no per-creature training, recovering clean 3D motion onto unpainted original meshes across 6-limbed, brute, and hard-surface mechanical topologies.
+        </p>
+      </div>
+
+      <div class="space-y-5">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-sm font-semibold">4. 6-Limbed Centaur Rearing — Stereo Cascade (<code>V = 2</code>)</span>
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--primary)]">36 joints · Zero-Shot on AnyMove AI Video</span>
+          </div>
+          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
+            <source src="demos/centaur_rear_stereo.mp4" type="video/mp4" />
+          </video>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-sm font-semibold">5. Armored Ogre Swinging — Stereo Cascade (<code>V = 2</code>)</span>
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--primary)]">22 joints · Zero-Shot on AnyMove AI Video</span>
+          </div>
+          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
+            <source src="demos/ogre_swing_stereo.mp4" type="video/mp4" />
+          </video>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-sm font-semibold">6. Hard-Surface Mech Stomping — Stereo Cascade (<code>V = 2</code>)</span>
+            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--primary)]">18 joints · Zero-Shot on AnyMove AI Video</span>
+          </div>
+          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
+            <source src="demos/mech_stomp_stereo.mp4" type="video/mp4" />
+          </video>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 1 + FIGURE 1: HIGH-LEVEL END-TO-END OVERVIEW             -->
+    <!-- ================================================================ -->
+    <section id="sec-overview" class="space-y-4">
+      <div class="space-y-2">
+        <h2 class="text-lg font-bold tracking-tight">1. Problem Formulation &amp; Method Overview</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          Given a calibrated target video sequence of <code>T</code> frames captured from <code>V ∈ {1, 2}</code> cameras with known intrinsics <code>K_v</code> and extrinsics <code>E_v = [R_v | t_v]</code>, together with any rigged 3D character defined by a rest-pose surface mesh <code>M₀</code>, a hierarchical skeleton of <code>J</code> joints with parent map <code>π</code>, and linear blend skinning (LBS) weights <code>W</code>, our goal is to recover the articulated trajectory <code>{(R_t,j ∈ SO(3))_{j=1..J}, t_t ∈ ℝ³}_{t=1..T}</code> that aligns the posed character to the video.
+        </p>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          Instead of regressing rig-specific joint angles, MoveDaRig reframes perception as a single morphology-independent geometric question: <em>“Which 3D point on the character's canonical rest surface corresponds to each observed pixel?”</em> Because the neural network only ever consumes rendered images and normalized canonical surface coordinates — never bone counts, joint indices, or local bone axes — a single trained model transfers zero-shot to bipeds, quadrupeds, winged creatures, and mechanical rigs alike.
+        </p>
+      </div>
+
+      <!-- FIGURE 1 -->
+      <figure class="fig-card bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 no-print">
+          <span class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Figure 1 — End-to-End Architecture &amp; Render-and-Refine Cascade</span>
+          <button onclick="downloadSvg('fig1-svg', 'movedarig-fig1-overview.svg')" class="text-xs font-mono px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition cursor-pointer">
+            ↓ Export SVG
+          </button>
+        </div>
+
+        <div class="w-full overflow-x-auto">
+          <svg id="fig1-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 502" class="w-full min-w-[840px] h-auto select-none">
+            <defs>
+              <marker id="f1-arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted-foreground)" />
+              </marker>
+              <marker id="f1-arr-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-1)" />
+              </marker>
+              <marker id="f1-arr-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-2)" />
+              </marker>
+              <marker id="f1-arr-3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-3)" />
+              </marker>
+              <marker id="f1-arr-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--success)" />
+              </marker>
+              <linearGradient id="nocs-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="var(--chart-1)" />
+                <stop offset="50%" stop-color="var(--chart-3)" />
+                <stop offset="100%" stop-color="var(--chart-4)" />
+              </linearGradient>
+              <linearGradient id="depth-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="var(--foreground)" stop-opacity="0.85" />
+                <stop offset="100%" stop-color="var(--muted-foreground)" stop-opacity="0.25" />
+              </linearGradient>
+            </defs>
+
+            <!-- Stage containers -->
+            <rect x="10" y="14" width="208" height="352" rx="12" fill="var(--background)" stroke="var(--border)" stroke-width="1.2" />
+            <text x="114" y="36" text-anchor="middle" font-size="12" font-weight="700" fill="var(--muted-foreground)">INPUTS</text>
+
+            <rect x="242" y="14" width="446" height="352" rx="12" fill="var(--background)" stroke="var(--chart-1)" stroke-width="1.3" stroke-dasharray="5 3" />
+            <text x="465" y="36" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-1)">DENSE CANONICAL CORRESPONDENCE NETWORK</text>
+
+            <rect x="712" y="14" width="186" height="352" rx="12" fill="var(--background)" stroke="var(--border)" stroke-width="1.2" />
+            <text x="805" y="36" text-anchor="middle" font-size="12" font-weight="700" fill="var(--muted-foreground)">DENSE PREDICTIONS</text>
+
+            <rect x="922" y="14" width="228" height="352" rx="12" fill="var(--background)" stroke="var(--success)" stroke-width="1.3" />
+            <text x="1036" y="36" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">SOLVER &amp; KINEMATIC PRIOR</text>
+
+            <!-- INPUTS: Target Video -->
+            <rect x="24" y="54" width="180" height="126" rx="9" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.6" />
+            <text x="114" y="75" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">Target Video (T frames)</text>
+            <rect x="58" y="85" width="52" height="38" rx="4" fill="var(--background)" stroke="var(--border)" />
+            <rect x="66" y="91" width="52" height="38" rx="4" fill="var(--background)" stroke="var(--border)" />
+            <rect x="74" y="97" width="52" height="38" rx="4" fill="var(--background)" stroke="var(--chart-1)" stroke-width="1.4" />
+            <circle cx="100" cy="108" r="4.5" fill="var(--chart-1)" />
+            <path d="M 100 113 L 100 124 M 100 116 L 87 110 M 100 116 L 113 109 M 100 124 L 92 132 M 100 124 L 109 131" stroke="var(--chart-1)" stroke-width="2.2" stroke-linecap="round" />
+            <text x="114" y="154" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">1 or 2 calibrated views</text>
+            <text x="114" y="170" text-anchor="middle" font-size="12" fill="var(--chart-1)">RGB + Plücker Rays</text>
+
+            <!-- INPUTS: Canonical Rig -->
+            <rect x="24" y="200" width="180" height="146" rx="9" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.6" />
+            <text x="114" y="221" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">Rigged 3D Character</text>
+            <rect x="40" y="232" width="60" height="46" rx="5" fill="var(--background)" stroke="var(--chart-3)" stroke-width="1.2" />
+            <circle cx="70" cy="244" r="5" fill="url(#nocs-grad)" />
+            <path d="M 70 249 L 70 262 M 70 252 L 54 252 M 70 252 L 86 252 M 70 262 L 61 273 M 70 262 L 79 273" stroke="url(#nocs-grad)" stroke-width="3.2" stroke-linecap="round" />
+            <rect x="114" y="232" width="74" height="46" rx="5" fill="var(--background)" stroke="var(--border)" />
+            <path d="M 151 241 L 151 261 M 133 250 L 169 250 M 151 261 L 140 272 M 151 261 L 162 272" stroke="var(--muted-foreground)" stroke-width="1.5" />
+            <circle cx="151" cy="241" r="2.8" fill="var(--chart-3)" />
+            <circle cx="151" cy="250" r="2.8" fill="var(--chart-3)" />
+            <circle cx="133" cy="250" r="2.5" fill="var(--chart-3)" />
+            <circle cx="169" cy="250" r="2.5" fill="var(--chart-3)" />
+            <circle cx="151" cy="261" r="2.8" fill="var(--chart-3)" />
+            <circle cx="140" cy="272" r="2.5" fill="var(--chart-3)" />
+            <circle cx="162" cy="272" r="2.5" fill="var(--chart-3)" />
+            <text x="114" y="302" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Canonical views (RGB+3D)</text>
+            <text x="114" y="320" text-anchor="middle" font-size="12" fill="var(--chart-3)">Arbitrary mesh &amp; skeleton</text>
+            <text x="114" y="336" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Zero joint names / IDs</text>
+
+            <!-- NETWORK: Dual Backbone -->
+            <rect x="258" y="64" width="136" height="110" rx="9" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.6" />
+            <text x="326" y="88" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">DINOv3</text>
+            <text x="326" y="107" text-anchor="middle" font-size="12" fill="var(--chart-1)">ViT-S/16 (prog. FT)</text>
+            <text x="326" y="130" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Low diff. LR (21.6M)</text>
+            <text x="326" y="149" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Multi-scale pyramid</text>
+
+            <rect x="258" y="190" width="136" height="96" rx="9" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.6" />
+            <text x="326" y="213" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">V-JEPA 2.1</text>
+            <text x="326" y="231" text-anchor="middle" font-size="12" fill="var(--chart-2)">ViT-B/16 (frozen ❄)</text>
+            <text x="326" y="253" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Blocks {2, 5, 8}</text>
+            <text x="326" y="271" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Motion &amp; occlusions</text>
+
+            <rect x="258" y="304" width="294" height="42" rx="8" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.4" />
+            <text x="405" y="329" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">3D Surface Tagging: γ₆(X_nocs) + z + Plücker</text>
+
+            <!-- Multi-view + Temporal Transformer -->
+            <rect x="418" y="64" width="134" height="156" rx="9" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.6" />
+            <text x="485" y="88" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">Multi-View</text>
+            <text x="485" y="106" text-anchor="middle" font-size="12" font-weight="600" fill="var(--chart-1)">Transformer (×6)</text>
+            <line x1="432" y1="120" x2="538" y2="120" stroke="var(--border)" />
+            <text x="485" y="140" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Cross-View Self-Attn</text>
+            <text x="485" y="159" text-anchor="middle" font-size="12" fill="var(--chart-3)">Q → Canon Cross-Attn</text>
+            <line x1="432" y1="173" x2="538" y2="173" stroke="var(--border)" />
+            <text x="485" y="193" text-anchor="middle" font-size="12" font-weight="600" fill="var(--chart-4)">+ Temporal 1D-RoPE</text>
+            <text x="485" y="210" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">(×2 video layers)</text>
+
+            <!-- Soft Correspondence + DPT Decoder -->
+            <rect x="572" y="64" width="104" height="84" rx="9" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.6" />
+            <text x="624" y="89" text-anchor="middle" font-size="12" font-weight="700" fill="var(--foreground)">Matching</text>
+            <text x="624" y="107" text-anchor="middle" font-size="12" fill="var(--chart-4)">Prior X_attn</text>
+            <text x="624" y="130" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">softmax·X_c</text>
+
+            <rect x="572" y="166" width="104" height="180" rx="9" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.6" />
+            <text x="624" y="191" text-anchor="middle" font-size="12" font-weight="700" fill="var(--foreground)">Decoder</text>
+            <text x="624" y="209" text-anchor="middle" font-size="12" fill="var(--chart-1)">DPT / FPN</text>
+            <rect x="606" y="226" width="36" height="12" rx="2" fill="var(--chart-1)" opacity="0.35" />
+            <rect x="596" y="245" width="56" height="14" rx="2" fill="var(--chart-1)" opacity="0.55" />
+            <rect x="586" y="266" width="76" height="16" rx="2" fill="var(--chart-1)" opacity="0.80" />
+            <text x="624" y="305" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Residual head</text>
+            <text x="624" y="324" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">↑X_attn + Δ</text>
+
+            <!-- DENSE OUTPUT MAPS -->
+            <rect x="726" y="54" width="158" height="292" rx="9" fill="var(--card)" stroke="var(--border)" stroke-width="1.4" />
+            <rect x="740" y="68" width="58" height="46" rx="5" fill="var(--background)" stroke="var(--chart-3)" />
+            <circle cx="769" cy="81" r="5" fill="url(#nocs-grad)" />
+            <path d="M 769 86 L 769 98 M 769 89 L 755 83 M 769 89 L 783 82 M 769 98 L 760 107 M 769 98 L 778 106" stroke="url(#nocs-grad)" stroke-width="3.2" stroke-linecap="round" />
+            <text x="808" y="87" font-size="12" font-weight="700" fill="var(--foreground)">3D NOCS</text>
+            <text x="808" y="104" font-size="12" fill="var(--muted-foreground)">(x, y, z)</text>
+
+            <rect x="740" y="130" width="58" height="46" rx="5" fill="var(--background)" stroke="var(--border)" />
+            <circle cx="769" cy="143" r="5" fill="url(#depth-grad)" />
+            <path d="M 769 148 L 769 160 M 769 151 L 755 145 M 769 151 L 783 144 M 769 160 L 760 169 M 769 160 L 778 168" stroke="url(#depth-grad)" stroke-width="3.2" stroke-linecap="round" />
+            <text x="808" y="149" font-size="12" font-weight="700" fill="var(--foreground)">Depth</text>
+            <text x="808" y="166" font-size="12" fill="var(--muted-foreground)">z_rel</text>
+
+            <rect x="740" y="192" width="58" height="46" rx="5" fill="var(--background)" stroke="var(--chart-4)" />
+            <circle cx="769" cy="215" r="14" fill="var(--chart-4)" opacity="0.22" />
+            <circle cx="769" cy="215" r="7" fill="var(--chart-4)" opacity="0.7" />
+            <text x="808" y="211" font-size="12" font-weight="700" fill="var(--foreground)">Conf.</text>
+            <text x="808" y="228" font-size="12" fill="var(--muted-foreground)">exp(−σ)</text>
+
+            <rect x="740" y="254" width="58" height="46" rx="5" fill="var(--background)" stroke="var(--border)" />
+            <circle cx="769" cy="267" r="5" fill="var(--foreground)" />
+            <path d="M 769 272 L 769 284 M 769 275 L 755 269 M 769 275 L 783 268 M 769 284 L 760 293 M 769 284 L 778 292" stroke="var(--foreground)" stroke-width="3.2" stroke-linecap="round" />
+            <text x="808" y="273" font-size="12" font-weight="700" fill="var(--foreground)">Mask</text>
+            <text x="808" y="290" font-size="12" fill="var(--muted-foreground)">FG logit</text>
+
+            <text x="805" y="328" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">128 × 128 dense fields</text>
+
+            <!-- ANALYTICAL SOLVER -->
+            <rect x="936" y="48" width="200" height="98" rx="9" fill="var(--card)" stroke="var(--success)" stroke-width="1.6" />
+            <text x="1036" y="68" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">Analytical LM on so(3)</text>
+            <text x="1036" y="86" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">1. Surface snap &amp; Huber SVD</text>
+            <text x="1036" y="103" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">2. Unbiased ray-space PnP</text>
+            <text x="1036" y="120" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">3. Analytical FK/LBS Jacobian</text>
+            <text x="1036" y="137" text-anchor="middle" font-size="12" fill="var(--success)">+ Centered Z, Silh. &amp; RTS</text>
+
+            <!-- KINEMATIC PRIOR P3 + IFT -->
+            <rect x="936" y="168" width="200" height="62" rx="9" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.6" />
+            <text x="1036" y="188" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-2)">Kinematic Prior (12.3M)</text>
+            <text x="1036" y="205" text-anchor="middle" font-size="12" fill="var(--foreground)">Root-rel GL-GMHA + 1D-RoPE</text>
+            <text x="1036" y="222" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Occlusions + 1-step IFT</text>
+
+            <!-- Final 3D Animation Output -->
+            <rect x="936" y="250" width="200" height="104" rx="9" fill="var(--card)" stroke="var(--success)" stroke-width="1.8" />
+            <text x="1036" y="270" text-anchor="middle" font-size="13" font-weight="700" fill="var(--success)">Articulated 3D Animation</text>
+            <g opacity="0.45">
+              <path d="M 974 282 L 974 300 M 974 287 L 962 283 M 974 287 L 986 292 M 974 300 L 967 311 M 974 300 L 981 310" stroke="var(--success)" stroke-width="2" stroke-linecap="round" />
+            </g>
+            <g opacity="0.72">
+              <path d="M 1036 280 L 1036 298 M 1036 285 L 1022 279 M 1036 285 L 1050 280 M 1036 298 L 1026 310 M 1036 298 L 1046 309" stroke="var(--success)" stroke-width="2.3" stroke-linecap="round" />
+            </g>
+            <g>
+              <path d="M 1098 279 L 1098 297 M 1098 284 L 1084 275 M 1098 284 L 1112 276 M 1098 297 L 1090 310 M 1098 297 L 1108 308" stroke="var(--success)" stroke-width="2.6" stroke-linecap="round" />
+            </g>
+            <text x="1036" y="330" text-anchor="middle" font-size="12" fill="var(--foreground)">Joint Rotations θ(t) + Root t(t)</text>
+            <text x="1036" y="346" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Exact rest bone lengths</text>
+
+            <!-- ARROWS BETWEEN STAGES -->
+            <path d="M 204 108 L 258 108" stroke="var(--chart-1)" stroke-width="1.8" fill="none" marker-end="url(#f1-arr-1)" />
+            <path d="M 204 130 C 228 130, 228 218, 258 218" stroke="var(--chart-2)" stroke-width="1.5" fill="none" marker-end="url(#f1-arr)" />
+            <path d="M 204 252 C 228 252, 228 136, 258 136" stroke="var(--chart-3)" stroke-width="1.6" fill="none" marker-end="url(#f1-arr-3)" />
+            <path d="M 204 268 L 258 252" stroke="var(--chart-2)" stroke-width="1.5" fill="none" marker-end="url(#f1-arr)" />
+            <path d="M 204 325 L 258 325" stroke="var(--chart-3)" stroke-width="1.5" fill="none" marker-end="url(#f1-arr-3)" />
+
+            <path d="M 394 116 L 418 116" stroke="var(--chart-1)" stroke-width="1.8" fill="none" marker-end="url(#f1-arr-1)" />
+            <path d="M 394 232 L 418 179" stroke="var(--chart-2)" stroke-width="1.5" fill="none" marker-end="url(#f1-arr)" />
+            <path d="M 485 304 L 485 220" stroke="var(--chart-3)" stroke-width="1.5" fill="none" marker-end="url(#f1-arr-3)" />
+            <path d="M 552 116 L 572 107" stroke="var(--chart-4)" stroke-width="1.6" fill="none" marker-end="url(#f1-arr)" />
+            <path d="M 552 182 L 572 200" stroke="var(--chart-1)" stroke-width="1.6" fill="none" marker-end="url(#f1-arr-1)" />
+            <path d="M 624 148 L 624 166" stroke="var(--chart-4)" stroke-width="1.6" fill="none" marker-end="url(#f1-arr)" />
+            <path d="M 326 64 L 326 48 L 682 48 L 682 208 L 676 208" stroke="var(--chart-1)" stroke-width="1.3" stroke-dasharray="4 3" fill="none" marker-end="url(#f1-arr-1)" />
+
+            <path d="M 676 228 L 726 228" stroke="var(--chart-1)" stroke-width="1.8" fill="none" marker-end="url(#f1-arr-1)" />
+            <path d="M 884 98 L 936 98" stroke="var(--success)" stroke-width="1.8" fill="none" marker-end="url(#f1-arr-ok)" />
+            <path d="M 1012 146 L 1012 168" stroke="var(--chart-2)" stroke-width="1.6" fill="none" marker-end="url(#f1-arr-2)" />
+            <path d="M 1060 168 L 1060 146" stroke="var(--chart-2)" stroke-width="1.6" fill="none" marker-end="url(#f1-arr-2)" />
+            <path d="M 1036 230 L 1036 250" stroke="var(--success)" stroke-width="1.8" fill="none" marker-end="url(#f1-arr-ok)" />
+
+            <!-- Skeleton bypass directly to Solver -->
+            <path d="M 150 346 L 150 390 L 910 390 L 910 198 L 936 198" stroke="var(--muted-foreground)" stroke-width="1.3" stroke-dasharray="3 3" fill="none" marker-end="url(#f1-arr)" />
+            <text x="530" y="384" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Rest skeleton geometry &amp; skin weights (used by analytical LM + bone-name-free Kinematic Prior)</text>
+
+            <!-- RENDER-AND-REFINE CASCADE LOOP -->
+            <path d="M 1036 354 L 1036 450 L 114 450 L 114 346" stroke="var(--chart-3)" stroke-width="2.2" stroke-dasharray="7 4" fill="none" marker-end="url(#f1-arr-3)" />
+            <rect x="216" y="416" width="728" height="66" rx="10" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.8" />
+            <text x="580" y="440" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">
+              Pass 2: Co-Cropped Render-and-Refine Cascade (Stereo &amp; Opt-In Monocular)
+            </text>
+            <text x="580" y="461" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">
+              Tight foreground crop + posed mesh render from Pass 1 → fed back with rest views (2 rest + 1–2 posed refs)
+            </text>
+          </svg>
+        </div>
+
+        <figcaption class="text-xs text-[var(--muted-foreground)] leading-relaxed pt-2 border-t border-[var(--border)]">
+          <strong>Figure 1 — Method Overview.</strong> Calibrated target video frames (1 or 2 views) and two canonical rest renders of an arbitrary rigged 3D character enter the correspondence network. A dual vision backbone (progressively fine-tuned DINOv3 ViT-S/16 + frozen V-JEPA 2.1 ViT-B/16) feeds a multi-view and temporal Transformer decoding dense <em>NOCS</em> coordinates, relative depth, aleatoric confidence, and foreground masks. An analytical Levenberg-Marquardt solver recovers articulated rotations on <code>so(3)</code> with unbiased ray-space PnP, paired with a root-relative <code>RigAgnosticJointPrior</code> (GL-GMHA + per-joint 1D-RoPE) for self-occluded limbs and 1-step IFT training coupling. In Pass 2, the initial posed mesh is rendered inside a tight target crop and concatenated with the rest views to refine fine distal extremities.
+        </figcaption>
+      </figure>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 2 + FIGURE 2: INSIDE THE CORRESPONDENCE NETWORK          -->
+    <!-- ================================================================ -->
+    <section id="sec-network" class="space-y-5">
+      <div class="space-y-2">
+        <h2 class="text-lg font-bold tracking-tight">2. Dense Canonical Correspondence Network (44.6M Core / 56.9M Unified)</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          Operating at <code>512 × 512</code> input resolution (<code>32 × 32 = 1,024</code> tokens per view at patch size 16) and decoding <code>128 × 128</code> dense geometric maps, the core correspondence network (<code>44.56M</code> trainable parameters, Rust &amp; Python parity) pairs with an optional <code>12.33M</code> root-relative kinematic completion prior (<code>56.89M</code> unified P4 model) detailed in Section 4.
+        </p>
+      </div>
+
+      <!-- FIGURE 2 -->
+      <figure class="fig-card bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 no-print">
+          <span class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Figure 2 — Modular Architecture of the Correspondence Network</span>
+          <button onclick="downloadSvg('fig2-svg', 'movedarig-fig2-network.svg')" class="text-xs font-mono px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition cursor-pointer">
+            ↓ Export SVG
+          </button>
+        </div>
+
+        <div class="w-full overflow-x-auto">
+          <svg id="fig2-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 440" class="w-full min-w-[840px] h-auto select-none">
+            <defs>
+              <marker id="f2-arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted-foreground)" />
+              </marker>
+              <marker id="f2-arr-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-1)" />
+              </marker>
+              <marker id="f2-arr-3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-3)" />
+              </marker>
+              <marker id="f2-arr-4" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-4)" />
+              </marker>
+            </defs>
+
+            <!-- PANEL A -->
+            <rect x="10" y="12" width="340" height="414" rx="12" fill="var(--background)" stroke="var(--border)" />
+            <text x="180" y="34" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">(a) 3D Conditioning &amp; Dual-Backbone Fusion</text>
+
+            <rect x="22" y="52" width="150" height="58" rx="8" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.5" />
+            <text x="97" y="74" text-anchor="middle" font-size="12" font-weight="700" fill="var(--foreground)">DINOv3 (Query)</text>
+            <text x="97" y="94" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Taps {3,6,9,12} · 384-d</text>
+
+            <rect x="188" y="52" width="150" height="58" rx="8" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.5" />
+            <text x="263" y="74" text-anchor="middle" font-size="12" font-weight="700" fill="var(--foreground)">DINOv3 (Canon)</text>
+            <text x="263" y="94" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Tap 12 · Cc × 32²</text>
+
+            <rect x="22" y="132" width="150" height="62" rx="8" fill="var(--card)" stroke="var(--border)" />
+            <text x="97" y="153" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">+ Camera Ray MLP</text>
+            <text x="97" y="172" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Plücker (d, o×d) ∈ ℝ⁶</text>
+            <text x="97" y="187" text-anchor="middle" font-size="12" fill="var(--chart-1)">→ 384-d + view emb</text>
+
+            <rect x="188" y="132" width="150" height="62" rx="8" fill="var(--card)" stroke="var(--chart-3)" />
+            <text x="263" y="153" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">+ 3D Geometry MLP</text>
+            <text x="263" y="172" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">γ₆(NOCS), z, m, Plk</text>
+            <text x="263" y="187" text-anchor="middle" font-size="12" fill="var(--chart-3)">ℝ⁴⁷ → 384-d + emb</text>
+
+            <rect x="22" y="220" width="316" height="86" rx="8" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.6" />
+            <text x="180" y="242" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-2)">Symmetric V-JEPA 2.1 Gated Fusion</text>
+            <text x="180" y="262" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Frozen V-JEPA 2.1 blocks {2, 5, 8} ∈ ℝ²³⁰⁴</text>
+            <text x="180" y="282" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">x ← x + tanh(g) ⊙ Proj(LN(v_vjepa))</text>
+            <text x="180" y="298" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Shared residual gate across Query Q and Canon C</text>
+
+            <rect x="22" y="334" width="150" height="72" rx="8" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.5" />
+            <text x="97" y="358" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-1)">Query Tokens Q₀</text>
+            <text x="97" y="378" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">[T, Cq · 1024, 384]</text>
+            <text x="97" y="396" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Cq ∈ {1, 2} views</text>
+
+            <rect x="188" y="334" width="150" height="72" rx="8" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.5" />
+            <text x="263" y="358" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-3)">Canon Tokens C₀</text>
+            <text x="263" y="378" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">[T, Cc · 1024, 384]</text>
+            <text x="263" y="396" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Cc = 2 (P1) / 4 (P2)</text>
+
+            <path d="M 97 110 L 97 132" stroke="var(--muted-foreground)" stroke-width="1.5" marker-end="url(#f2-arr)" />
+            <path d="M 263 110 L 263 132" stroke="var(--muted-foreground)" stroke-width="1.5" marker-end="url(#f2-arr)" />
+            <path d="M 97 194 L 97 220" stroke="var(--chart-1)" stroke-width="1.5" marker-end="url(#f2-arr-1)" />
+            <path d="M 263 194 L 263 220" stroke="var(--chart-3)" stroke-width="1.5" marker-end="url(#f2-arr-3)" />
+            <path d="M 97 306 L 97 334" stroke="var(--chart-1)" stroke-width="1.5" marker-end="url(#f2-arr-1)" />
+            <path d="M 263 306 L 263 334" stroke="var(--chart-3)" stroke-width="1.5" marker-end="url(#f2-arr-3)" />
+
+            <!-- PANEL B -->
+            <rect x="372" y="12" width="380" height="414" rx="12" fill="var(--background)" stroke="var(--border)" />
+            <text x="562" y="34" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">(b) Multi-View &amp; Temporal Reasoning</text>
+
+            <rect x="390" y="50" width="344" height="196" rx="10" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.5" stroke-dasharray="4 3" />
+            <text x="406" y="70" font-size="12" font-weight="700" fill="var(--chart-1)">× 6 Alternating Multi-View Blocks (6 heads, d = 384)</text>
+
+            <rect x="408" y="82" width="308" height="42" rx="7" fill="var(--background)" stroke="var(--chart-1)" stroke-width="1.4" />
+            <text x="562" y="100" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">1. Cross-View Self-Attention (on Q)</text>
+            <text x="562" y="117" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Consistent geometry across camera views</text>
+
+            <rect x="408" y="136" width="308" height="42" rx="7" fill="var(--background)" stroke="var(--chart-3)" stroke-width="1.5" />
+            <text x="562" y="154" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">2. Cross-Attention Q → C₀ (Canonical)</text>
+            <text x="562" y="171" text-anchor="middle" font-size="12" fill="var(--chart-3)">Retrieves 3D surface cues from rest &amp; posed refs</text>
+
+            <rect x="408" y="190" width="308" height="40" rx="7" fill="var(--background)" stroke="var(--border)" />
+            <text x="562" y="214" text-anchor="middle" font-size="12" fill="var(--foreground)">3. Feed-Forward Network (384 → 1536 → 384, GELU)</text>
+
+            <rect x="390" y="264" width="344" height="58" rx="8" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.5" />
+            <text x="562" y="286" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-2)">Context-Aware Spatiotemporal Fusion</text>
+            <text x="562" y="306" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Concat(Q, V-JEPA) → Linear → 3×3 DWConv → tanh(g)</text>
+
+            <rect x="390" y="340" width="344" height="70" rx="8" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.6" />
+            <text x="562" y="362" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-4)">× 2 Factorized Temporal Blocks (1D-RoPE · T &gt; 1)</text>
+            <text x="562" y="381" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Per-patch temporal self-attn (axis T) + 3×3 mix</text>
+            <text x="562" y="399" text-anchor="middle" font-size="12" fill="var(--foreground)">Identity bypass on single frames · Suppresses BG</text>
+
+            <path d="M 562 124 L 562 136" stroke="var(--muted-foreground)" stroke-width="1.4" marker-end="url(#f2-arr)" />
+            <path d="M 562 178 L 562 190" stroke="var(--muted-foreground)" stroke-width="1.4" marker-end="url(#f2-arr)" />
+            <path d="M 562 246 L 562 264" stroke="var(--muted-foreground)" stroke-width="1.5" marker-end="url(#f2-arr)" />
+            <path d="M 562 322 L 562 340" stroke="var(--muted-foreground)" stroke-width="1.5" marker-end="url(#f2-arr)" />
+
+            <path d="M 338 370 L 358 370 L 358 103 L 408 103" stroke="var(--chart-1)" stroke-width="1.6" fill="none" marker-end="url(#f2-arr-1)" />
+            <path d="M 338 392 L 364 392 L 364 157 L 408 157" stroke="var(--chart-3)" stroke-width="1.5" stroke-dasharray="4 3" fill="none" marker-end="url(#f2-arr-3)" />
+
+            <!-- PANEL C -->
+            <rect x="774" y="12" width="376" height="414" rx="12" fill="var(--background)" stroke="var(--border)" />
+            <text x="962" y="34" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">(c) Prior-Guided Residual Pyramid Decoder</text>
+
+            <rect x="792" y="54" width="340" height="82" rx="8" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.6" />
+            <text x="962" y="76" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-4)">Differentiable Correspondence Prior (X_attn)</text>
+            <text x="962" y="98" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--foreground)">A = softmax( norm(Q_c)·norm(K_c)ᵀ / τ )</text>
+            <text x="962" y="120" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">X_attn = A · X_canon (masked to canonical foreground)</text>
+
+            <rect x="792" y="156" width="340" height="148" rx="8" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.5" />
+            <text x="962" y="177" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-1)">Multi-Scale DPT / FPN Pyramid (×4 Upsampling)</text>
+
+            <rect x="806" y="190" width="312" height="28" rx="5" fill="var(--background)" stroke="var(--border)" />
+            <text x="962" y="209" text-anchor="middle" font-size="12" fill="var(--foreground)">32×32: Fused(256) ⊕ Tap9(128) ⊕ Tap12(128)</text>
+
+            <rect x="806" y="226" width="312" height="28" rx="5" fill="var(--background)" stroke="var(--border)" />
+            <text x="962" y="245" text-anchor="middle" font-size="12" fill="var(--foreground)">64×64: ↑h32(256) ⊕ ↑Tap6(128) → ResConv 160</text>
+
+            <rect x="806" y="262" width="312" height="28" rx="5" fill="var(--background)" stroke="var(--chart-1)" />
+            <text x="962" y="281" text-anchor="middle" font-size="12" fill="var(--foreground)">128×128: ↑h64(160) ⊕ ↑Tap3(128) ⊕ ↑X_attn(3)</text>
+
+            <rect x="792" y="324" width="340" height="86" rx="8" fill="var(--card)" stroke="var(--success)" stroke-width="1.8" />
+            <text x="962" y="346" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">High-Resolution Residual Prediction Head</text>
+            <text x="962" y="368" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--foreground)">X_nocs = ↑X_attn + Δ_nocs</text>
+            <text x="962" y="392" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">+ z_rel (1) · log σ_nocs (1) · log σ_z (1) · fg_logit (1)</text>
+
+            <path d="M 734 375 L 763 375 L 763 95 L 792 95" stroke="var(--chart-4)" stroke-width="1.6" fill="none" marker-end="url(#f2-arr-4)" />
+            <path d="M 763 204 L 792 204" stroke="var(--chart-1)" stroke-width="1.6" fill="none" marker-end="url(#f2-arr-1)" />
+            <path d="M 962 136 L 962 156" stroke="var(--chart-4)" stroke-width="1.5" marker-end="url(#f2-arr-4)" />
+            <path d="M 962 304 L 962 324" stroke="var(--chart-1)" stroke-width="1.6" marker-end="url(#f2-arr-1)" />
+          </svg>
+        </div>
+
+        <figcaption class="text-xs text-[var(--muted-foreground)] leading-relaxed pt-2 border-t border-[var(--border)]">
+          <strong>Figure 2 — Correspondence Network Architecture.</strong> (a) Query and canonical DINOv3 patch tokens are conditioned with calibrated Plücker rays and 3D Fourier-encoded rest coordinates, then symmetrically fused with frozen intermediate V-JEPA 2.1 blocks <code>{2, 5, 8}</code>. (b) Six alternating blocks perform cross-view self-attention and query-to-canonical cross-attention, followed by context-aware spatiotemporal fusion and two factorized 1D-RoPE temporal layers. (c) A differentiable cosine correspondence prior <code>X_attn</code> anchors a multi-scale DPT/FPN pyramid predicting residual 3D NOCS, relative depth, aleatoric uncertainties, and foreground segmentation.
+        </figcaption>
+      </figure>
+
+      <!-- Detailed architectural prose -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">2.1 Dual Vision Backbone &amp; Progressive Unfreezing</h3>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            <strong>DINOv3 ViT-S/16 (21.6M)</strong> provides sharp spatial localization and semantic part consistency across arbitrary visual styles, extracting four multi-scale taps <code>{3, 6, 9, 12}</code>. Rather than freezing DINOv3 completely or fine-tuning it naively from step 0, we use <strong>progressive unfreezing with differential learning rates</strong>:
+          </p>
+          <ul class="text-xs paper-prose text-[var(--muted-foreground)] list-disc pl-4 space-y-1">
+            <li><strong>Coarse warm-up:</strong> early blocks <code>0–5</code> are <strong>frozen</strong>; only blocks <code>6–11</code> are unfrozen alongside the correspondence head, preventing early gradients from eroding low-level visual priors.</li>
+            <li><strong>High-res &amp; cascade joint refinement:</strong> all 12 blocks are unfrozen at a <strong>12.5× lower learning rate</strong> (<code>8×10⁻⁶</code> vs. <code>3×10⁻⁵</code> for Transformer fusion and <code>1×10⁻⁴</code> for the DPT pyramid) so the backbone adapts delicately to fine distal silhouettes.</li>
+            <li><strong>Temporal video training:</strong> 100% of DINOv3 and spatial weights are <strong>frozen</strong>; only the 2 temporal layers (<code>2.52M</code>) are updated, guaranteeing zero drift on static frames.</li>
+          </ul>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            <strong>V-JEPA 2.1 ViT-B/16 (86M)</strong> stays <strong>100% permanently frozen</strong>. We extract intermediate blocks <code>{2, 5, 8}</code> (concatenated to <code>2,304-d</code>) rather than the final abstract block, preserving dense spatiotemporal geometry and occlusion tracking cues.
+          </p>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">2.2 Geometric Tagging, Attention &amp; Residual Decoding</h3>
+          <ul class="text-xs paper-prose text-[var(--muted-foreground)] list-disc pl-4 space-y-1.5">
+            <li><strong>Asymmetric 3D Conditioning:</strong> Query tokens receive a learned projection of 6D Plücker rays (<code>ℝ⁶ → ℝ³⁸⁴</code>) plus a view embedding. Canonical tokens receive a 47-D geometric vector — 6-octave 3D Fourier encoding <code>γ₆(X_nocs) ∈ ℝ³⁹</code>, canonical relative depth <code>z</code>, foreground mask <code>m</code>, and Plücker rays <code>∈ ℝ⁶</code> — embedding exact rest-surface coordinates directly into each key/value token.</li>
+            <li><strong>Symmetric V-JEPA Gate:</strong> A shared gated projection <code>x ← x + tanh(g) ⊙ Proj(LN(v))</code> (initialized near zero, <code>g₀ = 0.1</code>) injects V-JEPA features into <em>both</em> query and canonical streams before cross-attention, keeping both sides in an aligned representation space.</li>
+            <li><strong>Alternating Multi-View + 1D-RoPE Temporal Stack:</strong> Six LayerScale-stabilized blocks alternate cross-view query self-attention (implicit epipolar reasoning across camera views) with query-to-canonical cross-attention. After a depthwise-conv context-aware V-JEPA fusion, two factorized temporal layers apply 1D-RoPE attention along time per spatial patch — bypassing identically when <code>T = 1</code>.</li>
+            <li><strong>Prior-Guided Residual Pyramid:</strong> Normalized cosine matching between query and foreground canonical tokens yields an explicit 3D expectation <code>X_attn = softmax(Q̂_c K̂_cᵀ / τ) X_canon</code>. A <code>32² → 64² → 128²</code> DPT/FPN pyramid fuses DINOv3 skip taps <code>{12, 9, 6, 3}</code> to predict the fine high-frequency residual <code>Δ_nocs</code>, relative depth <code>z_rel</code>, heteroscedastic log-uncertainties <code>(log σ_nocs, log σ_z)</code>, and foreground logit.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- TABLE 1: Module Breakdown -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2">
+        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 1 — Production Network Module Breakdown</div>
+        <table class="w-full text-xs text-left border-collapse min-w-[640px]">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+              <th class="py-2 pr-3 font-medium">Component</th>
+              <th class="py-2 px-3 font-medium">Architecture / Dimensions</th>
+              <th class="py-2 px-3 font-medium">Trainable Params</th>
+              <th class="py-2 pl-3 font-medium">Training Regime</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--border)] font-mono">
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">DINOv3 ViT-S/16</td>
+              <td class="py-2 px-3">12 blocks, d=384, patch 16, taps {3,6,9,12}</td>
+              <td class="py-2 px-3">21.60M</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Blocks 0–5 frozen in warm-up; full FT at 8×10⁻⁶ LR in high-res; frozen in video phase</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">V-JEPA 2.1 ViT-B/16</td>
+              <td class="py-2 px-3">Intermediate taps {2, 5, 8} → 2,304-d</td>
+              <td class="py-2 px-3">0 (86M frozen)</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Permanently frozen across all stages</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Geometric Conditioning MLPs</td>
+              <td class="py-2 px-3">Query Plücker (6→384) · Canon 3D Geo (47→384)</td>
+              <td class="py-2 px-3">0.32M</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Jointly trained (fusion LR 3×10⁻⁵)</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Dual V-JEPA Gated Fusion</td>
+              <td class="py-2 px-3">Symmetric Pre-Gate (1.04M) + DWConv Post-Gate (1.19M)</td>
+              <td class="py-2 px-3">2.23M</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Zero-safe tanh gates (g₀ = 0.1), fusion LR</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Multi-View Transformer</td>
+              <td class="py-2 px-3">6 alternating blocks (6 heads, d=384, MLP×4, LayerScale)</td>
+              <td class="py-2 px-3">14.21M</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Jointly trained across Cq ∈ {1,2}, Cc ∈ {2,4}</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Factorized Temporal Blocks</td>
+              <td class="py-2 px-3">2 layers (1D-RoPE on axis T + 3×3 spatial mix)</td>
+              <td class="py-2 px-3">2.52M</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Trained on video clips with spatial stack frozen; T=1 identity bypass</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Prior &amp; DPT/FPN Residual Decoder</td>
+              <td class="py-2 px-3">Cosine X_attn + 32²→64²→128² pyramid + 7-ch head</td>
+              <td class="py-2 px-3">3.68M</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Decoder LR 1×10⁻⁴ (12.5× backbone LR)</td>
+            </tr>
+            <tr class="font-semibold">
+              <td class="py-2 pr-3 font-sans">Core Correspondence Network (<code>model.safetensors</code>)</td>
+              <td class="py-2 px-3">512×512 input → 128×128 dense fields</td>
+              <td class="py-2 px-3" style="color: var(--primary)">44.56M</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Python &amp; native Rust parity (+ 86M frozen V-JEPA 2.1)</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Rig-Agnostic Kinematic Prior (P3/P4)</td>
+              <td class="py-2 px-3">4× alt. Local/Global GL-GMHA + per-joint 1D-RoPE (74-d geo)</td>
+              <td class="py-2 px-3">12.33M</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Frozen-backbone completion (P3) → 1-step IFT LM co-training (P4)</td>
+            </tr>
+            <tr class="font-bold">
+              <td class="py-2 pr-3 font-sans">Unified P4 Model (<code>model_p4_mono.safetensors</code>)</td>
+              <td class="py-2 px-3">Dense NOCS + root-relative kinematic completion + IFT</td>
+              <td class="py-2 px-3" style="color: var(--success)">56.89M</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Full zero-Python Rust+CUDA &amp; Python FP32 parity (<code>≤ 5.8×10⁻⁶</code>) + 86M frozen V-JEPA 2.1</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 3 + FIGURE 3: SOLVER, CASCADE & GEOMETRY-FIRST TRAINING  -->
+    <!-- ================================================================ -->
+    <section id="sec-solver" class="space-y-5">
+      <div class="space-y-2">
+        <h2 class="text-lg font-bold tracking-tight">3. Analytical Kinematics Solver, Cascade &amp; Geometry-First Training</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          Dense NOCS predictions are converted into exact skeletal animations without any neural inverse kinematics. Pairwise correspondence accuracy and geometric faithfulness are enforced jointly by the three-stage analytical solver, the Pass-2 render-and-refine cascade, and geometry-first supervision.
+        </p>
+      </div>
+
+      <!-- FIGURE 3 -->
+      <figure class="fig-card bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 no-print">
+          <span class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Figure 3 — Analytical Solver Pipeline &amp; Geometry-First Objectives</span>
+          <button onclick="downloadSvg('fig3-svg', 'movedarig-fig3-solver-losses.svg')" class="text-xs font-mono px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition cursor-pointer">
+            ↓ Export SVG
+          </button>
+        </div>
+
+        <div class="w-full overflow-x-auto">
+          <svg id="fig3-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 280" class="w-full min-w-[820px] h-auto select-none">
+            <defs>
+              <marker id="f3-arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted-foreground)" />
+              </marker>
+            </defs>
+
+            <!-- Box 1: 3-Stage Analytical Solver -->
+            <rect x="10" y="12" width="368" height="256" rx="12" fill="var(--background)" stroke="var(--border)" />
+            <text x="194" y="36" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">(a) Three-Stage Analytical Solver</text>
+
+            <rect x="28" y="54" width="332" height="52" rx="8" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.4" />
+            <text x="44" y="75" font-size="12" font-weight="700" fill="var(--chart-1)">1. Rigid Initialization (SE(3))</text>
+            <text x="44" y="95" font-size="12" fill="var(--muted-foreground)">Surface snap → Huber-Kabsch SVD + 9-yaw check</text>
+
+            <rect x="28" y="122" width="332" height="52" rx="8" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.4" />
+            <text x="44" y="143" font-size="12" font-weight="700" fill="var(--chart-3)">2. Ray-Space Rigid PnP</text>
+            <text x="44" y="163" font-size="12" fill="var(--muted-foreground)">Confidence-weighted 2D ray reprojection (V ≥ 1)</text>
+
+            <rect x="28" y="190" width="332" height="62" rx="8" fill="var(--card)" stroke="var(--success)" stroke-width="1.6" />
+            <text x="44" y="211" font-size="12" font-weight="700" fill="var(--success)">3. Articulated LM on so(3)^J</text>
+            <text x="44" y="230" font-size="12" fill="var(--muted-foreground)">Analytical FK/LBS Jacobian + multi-view silhouette</text>
+            <text x="44" y="245" font-size="12" fill="var(--muted-foreground)">+ RTS Kalman SO(3) smooth &amp; contact barriers</text>
+
+            <path d="M 194 106 L 194 122" stroke="var(--muted-foreground)" stroke-width="1.5" marker-end="url(#f3-arr)" />
+            <path d="M 194 174 L 194 190" stroke="var(--muted-foreground)" stroke-width="1.5" marker-end="url(#f3-arr)" />
+
+            <!-- Box 2: Signed 3D Chirality -->
+            <rect x="396" y="12" width="368" height="256" rx="12" fill="var(--background)" stroke="var(--border)" />
+            <text x="580" y="36" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">(b) Signed 3D Chirality Loss</text>
+
+            <g transform="translate(422, 56)">
+              <rect x="0" y="0" width="146" height="128" rx="8" fill="var(--card)" stroke="var(--success)" stroke-width="1.4" />
+              <polygon points="73,20 26,92 120,92" fill="var(--success)" opacity="0.14" stroke="var(--success)" stroke-width="1.6" />
+              <line x1="73" y1="20" x2="73" y2="66" stroke="var(--success)" stroke-width="1.4" stroke-dasharray="3 2" />
+              <line x1="26" y1="92" x2="73" y2="66" stroke="var(--success)" stroke-width="1.4" stroke-dasharray="3 2" />
+              <line x1="120" y1="92" x2="73" y2="66" stroke="var(--success)" stroke-width="1.4" stroke-dasharray="3 2" />
+              <circle cx="26" cy="92" r="4" fill="var(--chart-1)" />
+              <circle cx="120" cy="92" r="4" fill="var(--chart-3)" />
+              <text x="16" y="88" font-size="12" font-weight="700" fill="var(--chart-1)">L</text>
+              <text x="126" y="88" font-size="12" font-weight="700" fill="var(--chart-3)">R</text>
+              <text x="73" y="116" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">det(V) &gt; 0 ✓</text>
+            </g>
+
+            <g transform="translate(590, 56)">
+              <rect x="0" y="0" width="146" height="128" rx="8" fill="var(--card)" stroke="var(--error)" stroke-width="1.4" />
+              <polygon points="73,20 26,92 120,92" fill="var(--error)" opacity="0.14" stroke="var(--error)" stroke-width="1.6" />
+              <line x1="73" y1="20" x2="73" y2="66" stroke="var(--error)" stroke-width="1.4" stroke-dasharray="3 2" />
+              <line x1="26" y1="92" x2="73" y2="66" stroke="var(--error)" stroke-width="1.4" stroke-dasharray="3 2" />
+              <line x1="120" y1="92" x2="73" y2="66" stroke="var(--error)" stroke-width="1.4" stroke-dasharray="3 2" />
+              <circle cx="26" cy="92" r="4" fill="var(--chart-3)" />
+              <circle cx="120" cy="92" r="4" fill="var(--chart-1)" />
+              <text x="16" y="88" font-size="12" font-weight="700" fill="var(--chart-3)">R</text>
+              <text x="126" y="88" font-size="12" font-weight="700" fill="var(--chart-1)">L</text>
+              <text x="73" y="116" text-anchor="middle" font-size="12" font-weight="700" fill="var(--error)">det(V) &lt; 0 ✗</text>
+            </g>
+
+            <text x="580" y="212" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Signed tetrahedral volumes in 3D NOCS space</text>
+            <text x="580" y="232" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">+ Asymmetric foreground hue augmentation</text>
+            <text x="580" y="252" text-anchor="middle" font-size="12" fill="var(--success)">Eliminates left/right limb &amp; wing mirror swaps</text>
+
+            <!-- Box 3: Distal Extremity Weighting & Cascade Co-Training -->
+            <rect x="782" y="12" width="368" height="256" rx="12" fill="var(--background)" stroke="var(--border)" />
+            <text x="966" y="36" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">(c) Distal Weighting &amp; Joint Cascade</text>
+
+            <g transform="translate(808, 56)">
+              <rect x="0" y="0" width="316" height="128" rx="8" fill="var(--card)" stroke="var(--border)" />
+              <circle cx="96" cy="64" r="52" fill="var(--chart-4)" opacity="0.22" stroke="var(--chart-4)" stroke-dasharray="3 2" />
+              <circle cx="96" cy="64" r="32" fill="var(--chart-1)" opacity="0.20" />
+              <circle cx="96" cy="64" r="14" fill="var(--muted-foreground)" opacity="0.25" />
+              <path d="M 96 42 L 96 74 M 96 52 L 54 46 M 96 52 L 138 46 M 96 74 L 74 104 M 96 74 L 118 104" stroke="var(--foreground)" stroke-width="2.4" stroke-linecap="round" />
+              <circle cx="54" cy="46" r="5" fill="var(--chart-4)" />
+              <circle cx="138" cy="46" r="5" fill="var(--chart-4)" />
+              <circle cx="74" cy="104" r="5" fill="var(--chart-4)" />
+              <circle cx="118" cy="104" r="5" fill="var(--chart-4)" />
+
+              <text x="234" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-4)">w = 1 + λ·‖X_nocs‖²</text>
+              <text x="234" y="62" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Torso: w ≈ 1.0×</text>
+              <text x="234" y="82" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">Distal limbs: w ≈ 2.2×</text>
+              <text x="234" y="108" text-anchor="middle" font-size="12" fill="var(--chart-1)">+ Aleatoric Huber (σ)</text>
+            </g>
+
+            <text x="966" y="212" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Jointly trained on full-frame (Cc=2) &amp; co-cropped (Cc=4)</text>
+            <text x="966" y="232" text-anchor="middle" font-size="12" font-weight="600" fill="var(--foreground)">Monocular dropout + studio/video domain jitter</text>
+            <text x="966" y="252" text-anchor="middle" font-size="12" fill="var(--chart-1)">Sharp localization on hands, claws, tails &amp; wings</text>
+          </svg>
+        </div>
+
+        <figcaption class="text-xs text-[var(--muted-foreground)] leading-relaxed pt-2 border-t border-[var(--border)]">
+          <strong>Figure 3 — Analytical Solver and Training Objectives.</strong> (a) Pose recovery progresses from Huber-Kabsch SVD and 9-yaw orientation disambiguation to ray-space rigid PnP and analytical <code>so(3)</code> Levenberg-Marquardt over FK/LBS. (b) Signed tetrahedral volume consistency penalizes left/right mirror inversions in 3D NOCS space. (c) Radial distal weighting paired with joint full-frame and posed-reference co-crop training focuses capacity on thin extremities.
+        </figcaption>
+      </figure>
+
+      <!-- Detailed Solver + Cascade + Training text -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">3.1 Analytical FK/LBS Solver</h3>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            Up to <code>1,024</code> spatially stratified foreground pixels per view are un-normalized into world rest space and bound to the target mesh's LBS skinning via <code>k=3</code> nearest rest vertices (rejecting predictions &gt; 25% of mesh scale off the surface).
+          </p>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            Global alignment uses 5-step IRLS Huber-Kabsch SVD plus a 9-yaw reprojection &amp; silhouette check (eliminating 180° flip traps), followed by 8 iterations of 6-DoF ray-space PnP. Finally, <strong>16 iterations of analytical Levenberg-Marquardt</strong> optimize joint tangent updates <code>Δω ∈ so(3)^J</code> and root translation <code>Δt ∈ ℝ³</code> by minimizing calibrated 2D perspective ray residuals (dominant weight), 3D pointmap residuals, 2D silhouette distance transforms, visibility-aware rest regularization, anatomical excursion limits, and bilateral non-crossing barriers — followed by a confidence-weighted RTS Kalman smoother on <code>SO(3)</code>.
+          </p>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">3.2 Render-and-Refine Cascade</h3>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            A single full-frame pass often allocates only a handful of pixels to distant limbs, hands, wings, or tails, and must bridge large pose discrepancies from the static rest pose.
+          </p>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            In <strong>Pass 2</strong>, MoveDaRig projects the Pass-1 posed mesh to define a tight foreground bounding crop, re-renders the Pass-1 posed mesh (RGB + canonical NOCS + depth) inside that exact crop, and concatenates it with the two original rest renders (<code>Cc = 2 → 4</code> canonical views). With the posed reference already close to the target frame, attention locks onto fine residual displacements at much higher effective pixel resolution.
+          </p>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">3.3 Geometry-First Supervision</h3>
+          <ul class="text-xs paper-prose text-[var(--muted-foreground)] list-disc pl-4 space-y-1.5">
+            <li><strong>Heteroscedastic Aleatoric Loss:</strong> For NOCS and depth, <code>L = w · (Huber(e)·exp(−s) + s)</code> teaches the network calibrated per-pixel uncertainty <code>σ = exp(s)</code>, down-weighting ambiguous or occluded regions directly inside the solver.</li>
+            <li><strong>Radial Distal Weighting:</strong> Surface weight <code>w(p) = 1 + 1.2 · ‖X_nocs(p)‖²</code> boosts supervision up to ~2.2× on extremities (hands, claws, wingtips, tails).</li>
+            <li><strong>3D Chirality Consistency:</strong> Random 4-point tetrahedra sampled across predicted foreground NOCS must match the signed volume sign <code>det(V)</code> of ground truth, preventing left/right mirror swaps even on symmetric textures.</li>
+            <li><strong>Domain &amp; Cascade Robustness:</strong> Joint co-training on full-frame (<code>Cc=2</code>) and perturbed posed-reference crops (<code>Cc=4</code>), 30% monocular view dropout, 30% asymmetric foreground hue shifts, and realistic video lighting/blur jitter.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 4 + FIGURE 4: MONOCULAR UPGRADE, KINEMATIC PRIOR & IFT   -->
+    <!-- ================================================================ -->
+    <section id="sec-mono-prior" class="space-y-5">
+      <div class="space-y-2">
+        <h2 class="text-lg font-bold tracking-tight">4. Monocular Upgrade: Unbiased Ray-Space Solver, Kinematic Prior &amp; 1-Step IFT (P1–P4)</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          While two-view stereo triangulates depth directly, single-view monocular video (<code>V = 1</code>) suffers from two fundamental failure modes on out-of-distribution focal lengths and camera distances (<code>d_cam/s = 4.1–4.8</code> vs. <code>2.85</code> in training): optical-axis <code>+Z</code> depth bias and 100% self-occluded far-side limbs. MoveDaRig resolves both without sacrificing zero-shot rig-agnosticism or stereo accuracy through three synergistic components (Figure 4).
+        </p>
+      </div>
+
+      <!-- FIGURE 4 -->
+      <figure class="fig-card bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 no-print">
+          <span class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Figure 4 — Monocular Ray-Space Solver (P1), Root-Relative Kinematic Prior (P3) &amp; 1-Step IFT Coupling (P4)</span>
+          <button onclick="downloadSvg('fig4-svg', 'movedarig-fig4-mono-prior-ift.svg')" class="text-xs font-mono px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition cursor-pointer">
+            ↓ Export SVG
+          </button>
+        </div>
+
+        <div class="w-full overflow-x-auto">
+          <svg id="fig4-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 356" class="w-full min-w-[840px] h-auto select-none">
+            <defs>
+              <marker id="f4-arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted-foreground)" />
+              </marker>
+              <marker id="f4-arr-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-2)" />
+              </marker>
+              <marker id="f4-arr-4" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-4)" />
+              </marker>
+            </defs>
+
+            <!-- PANEL A: P1 Monocular Unbiased Solver -->
+            <rect x="10" y="12" width="368" height="332" rx="12" fill="var(--background)" stroke="var(--border)" />
+            <text x="194" y="34" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">(a) Monocular Unbiased Solver (P1)</text>
+
+            <rect x="26" y="48" width="336" height="116" rx="9" fill="var(--card)" stroke="var(--border)" />
+            <!-- Left mini-card: Image-plane bias -->
+            <rect x="36" y="58" width="152" height="96" rx="7" fill="var(--background)" stroke="var(--error)" stroke-width="1.3" />
+            <text x="112" y="76" text-anchor="middle" font-size="12" font-weight="700" fill="var(--error)">Image-Plane ‖p/z−u‖</text>
+            <text x="112" y="96" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Noisy NOCS → +Z bias</text>
+            <text x="112" y="115" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--foreground)">z* = z(1 + σ²/V)</text>
+            <text x="112" y="139" text-anchor="middle" font-size="12" font-weight="700" fill="var(--error)">+16 to +29 cm drift</text>
+
+            <!-- Right mini-card: Ray-space unbiased -->
+            <rect x="200" y="58" width="152" height="96" rx="7" fill="var(--background)" stroke="var(--success)" stroke-width="1.4" />
+            <text x="276" y="76" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">3D Ray-Space (Ours)</text>
+            <text x="276" y="96" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--foreground)">‖p_xy − z·u‖</text>
+            <text x="276" y="115" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Unbiased in depth z</text>
+            <text x="276" y="139" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">−70.0% (0 retrain)</text>
+
+            <rect x="26" y="178" width="336" height="72" rx="8" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.4" />
+            <text x="194" y="199" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-1)">Shift-Invariant Centered Depth (z − z̄)</text>
+            <text x="194" y="218" text-anchor="middle" font-size="12" fill="var(--foreground)">Exact Jacobian Jz_rel = Jz − Jz̄ + weak anchor</text>
+            <text x="194" y="237" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Eliminates OOD focal / distance gauge offset</text>
+
+            <rect x="26" y="264" width="336" height="66" rx="8" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.4" />
+            <text x="194" y="285" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-3)">Deadzoned Bidirectional Silhouette (V = 1)</text>
+            <text x="194" y="303" text-anchor="middle" font-size="12" fill="var(--foreground)">0.03 NDC margin → balanced fwd + rev contour</text>
+            <text x="194" y="320" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Prevents monocular −Z scale expansion</text>
+
+            <!-- PANEL B: P3 RigAgnosticJointPrior -->
+            <rect x="396" y="12" width="368" height="332" rx="12" fill="var(--background)" stroke="var(--border)" />
+            <text x="580" y="34" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">(b) Rig-Agnostic Kinematic Prior (P3 · 12.3M)</text>
+
+            <rect x="414" y="48" width="332" height="60" rx="8" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.4" />
+            <text x="580" y="68" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-1)">Purely Geometric Inputs (Zero Bone Names)</text>
+            <text x="580" y="86" text-anchor="middle" font-size="12" fill="var(--foreground)">74-d rest/graph feats + Stage-1 (R_rel, p_rel, obs)</text>
+            <text x="580" y="102" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">+ NocsPoseNet visual-canonical patch tokens</text>
+
+            <rect x="414" y="122" width="332" height="116" rx="9" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.5" stroke-dasharray="4 3" />
+            <text x="580" y="141" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-2)">× 4 Kinematic Prior Blocks (d = 384, 6 heads)</text>
+
+            <rect x="428" y="150" width="304" height="24" rx="5" fill="var(--background)" stroke="var(--border)" />
+            <text x="580" y="166" text-anchor="middle" font-size="12" fill="var(--foreground)">1. Joint → Visual Token Cross-Attention</text>
+
+            <rect x="428" y="179" width="304" height="24" rx="5" fill="var(--background)" stroke="var(--chart-2)" />
+            <text x="580" y="195" text-anchor="middle" font-size="12" fill="var(--foreground)">2. Alt. Local (Chain+Bilat) / Global GL-GMHA</text>
+
+            <rect x="428" y="208" width="304" height="24" rx="5" fill="var(--background)" stroke="var(--border)" />
+            <text x="580" y="224" text-anchor="middle" font-size="12" fill="var(--foreground)">3. Per-Joint 1D-RoPE Temporal Attn + FFN</text>
+
+            <rect x="414" y="252" width="332" height="78" rx="8" fill="var(--card)" stroke="var(--success)" stroke-width="1.5" />
+            <text x="580" y="272" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">Root-Relative Frame &amp; Exact Inversion</text>
+            <text x="580" y="290" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--foreground)">R_root_rel[j] = R_phys[root]ᵀ R_phys[j]</text>
+            <text x="580" y="307" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--foreground)">R_local[j] = A₀ᵀ (R_rel[p]ᵀ R_rel[j]) A₀</text>
+            <text x="580" y="323" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Invariant to camera, bone axes &amp; det=−1 mirrors</text>
+
+            <path d="M 580 108 L 580 122" stroke="var(--chart-2)" stroke-width="1.5" marker-end="url(#f4-arr-2)" />
+            <path d="M 580 238 L 580 252" stroke="var(--chart-2)" stroke-width="1.5" marker-end="url(#f4-arr-2)" />
+
+            <!-- PANEL C: P4 1-Step Implicit-Diff LM Coupling -->
+            <rect x="782" y="12" width="368" height="332" rx="12" fill="var(--background)" stroke="var(--border)" />
+            <text x="966" y="34" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">(c) 1-Step Implicit-Diff LM Coupling (P4)</text>
+
+            <rect x="800" y="48" width="332" height="60" rx="8" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.4" />
+            <text x="966" y="68" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-1)">Forward Solve (torch.no_grad)</text>
+            <text x="966" y="86" text-anchor="middle" font-size="12" fill="var(--foreground)">Converge 16-iter Analytical LM → (θ*, H*)</text>
+            <text x="966" y="102" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Real Stage-1 → P3 Prior → Stage-2 LM pose</text>
+
+            <rect x="800" y="124" width="332" height="104" rx="9" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.6" />
+            <text x="966" y="145" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-4)">Zero-Perturbation Implicit Function Theorem</text>
+            <text x="966" y="168" text-anchor="middle" font-size="12" font-family="monospace" font-weight="700" fill="var(--foreground)">Δθ_imp = −(H* + λI)⁻¹ (g − sg(g))</text>
+            <text x="966" y="189" text-anchor="middle" font-size="12" fill="var(--foreground)">Forward: Δθ_imp = 0 identically (exact θ*)</text>
+            <text x="966" y="207" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--foreground)">∂θ*/∂pred = −(H*)⁻¹ · ∂g/∂pred</text>
+            <text x="966" y="222" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">&lt; 0.5 ms overhead · zero unroll VRAM</text>
+
+            <rect x="800" y="244" width="332" height="86" rx="8" fill="var(--card)" stroke="var(--success)" stroke-width="1.5" />
+            <text x="966" y="264" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">End-to-End Kinematic Supervision</text>
+            <text x="966" y="283" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--foreground)">L_j3d + L_rot + L_prior + Stereo Guard</text>
+            <text x="966" y="302" text-anchor="middle" font-size="12" fill="var(--foreground)">Gradients flow to NOCS, Z, σ &amp; JointPrior</text>
+            <text x="966" y="320" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Aligns real Stage-1 noise · 0 stereo drift</text>
+
+            <path d="M 966 108 L 966 124" stroke="var(--chart-4)" stroke-width="1.5" marker-end="url(#f4-arr-4)" />
+            <path d="M 966 228 L 966 244" stroke="var(--chart-4)" stroke-width="1.5" marker-end="url(#f4-arr-4)" />
+          </svg>
+        </div>
+
+        <figcaption class="text-xs text-[var(--muted-foreground)] leading-relaxed pt-2 border-t border-[var(--border)]">
+          <strong>Figure 4 — Monocular Solver, Kinematic Completion Prior &amp; Implicit-Diff Coupling.</strong> (a) Replacing image-plane reprojection with 3D ray-space residuals, centroid-relative depth, and a deadzoned bidirectional silhouette eliminates monocular <code>+Z</code> attenuation drift with zero retraining (<code>−70.0%</code> error across 4 unseen views). (b) A <code>12.3M</code> root-relative <code>RigAgnosticJointPrior</code> completes occluded far-side limbs across arbitrary topologies and reflected bone axes. (c) Exact 1-step IFT differentiation backpropagates 3D joint and rotation losses directly through converged analytical LM into both perception and prior weights.
+        </figcaption>
+      </figure>
+
+      <!-- Detailed P1 / P3 / P4 Cards -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">4.1 Unbiased Monocular Geometry (P1)</h3>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            In classical image-plane PnP (<code>‖p_xy/z − u‖²</code>), pixel rays <code>u</code> are exact while neural NOCS coordinates carry noise <code>ε</code>, inducing a systematic errors-in-variables attenuation bias <code>z* = z(1 + Var(ε)/Var(x*))</code> that pushes narrow-FOV subjects away from the camera by <code>+16–29 cm</code>.
+          </p>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            Formulating the monocular residual directly in <strong>3D ray-space</strong> <code>r = (p_xy − z·u) / (2.85·s·√(1+‖u‖²))</code> makes the residual linear in <code>z</code> and eliminates depth bias. Paired with <strong>centroid-relative depth</strong> (exact <code>Jz_rel = Jz − Jz̄</code> plus a weak <code>0.02</code> global anchor) and a <strong>deadzoned (0.03 NDC) bidirectional silhouette</strong>, P1 cuts 4-view unseen monocular error from <code>22.98 → 6.89 cm (−70.0%)</code> with <code>0.000</code> stereo impact.
+          </p>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">4.2 Root-Relative Kinematic Prior (P3)</h3>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            Pure surface matching cannot observe a far-side limb hidden behind the torso in side views. <code>RigAgnosticJointPrior</code> (<code>12.33M</code>) builds purely geometric <code>74-d</code> rest/graph descriptors (Fourier rest NOCS &amp; parent offset, bone length, depth, degree, subtree skin mass, geometric bilateral symmetry — zero joint names or species IDs) conditioned on the fast Stage-1 LM pose and per-joint visibility <code>obs_ratio</code>.
+          </p>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            Four blocks alternate <strong>Local GL-GMHA</strong> (kinematic chains + bilateral partners) and <strong>Global GL-GMHA</strong> with per-joint <strong>1D-RoPE</strong> temporal attention, predicting root-relative physical rotations <code>R_root_rel = R_phys[root]ᵀ R_phys[j]</code>. Post-scale orthonormalization <code>M_cur M₀ᵀ</code> cancels artist-reflected bone scales (<code>det = −1</code>), recovering exact local rotations analytically (<code>max |ΔR| &lt; 10⁻⁶</code>) and dropping 100%-occluded joint error on unseen validation rigs from <code>42.4° → 35.2°</code>.
+          </p>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">4.3 1-Step Implicit-Diff LM Coupling (P4)</h3>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            Training perception purely with pixelwise NOCS/depth losses ignores how errors amplify through the kinematic tree. Full-model depth-loss fine-tuning alone (P2, <code>L_z_local + L_z_rank</code>) drifted narrow-FOV front views and was gated out as a standalone spatial base.
+          </p>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            Instead, <strong>P4</strong> feeds real Stage-1 LM poses into <code>RigAgnosticJointPrior</code>, runs 16-iter analytical Stage-2 LM to convergence <code>(θ*, H*)</code> under <code>no_grad</code>, and attaches exact <strong>1-step Implicit Function Theorem</strong> gradients <code>Δθ_imp = −(H* + λI)⁻¹ (g − sg(g))</code>. Downstream <code>L_j3d + L_rot</code> losses flow directly into NOCS, depth, aleatoric <code>σ</code>, and prior weights at <code>&lt; 0.5 ms</code> overhead while a clean PBR stereo guard prevents drift (<code>val_stereo_nocs_l1 0.02562 → 0.02557</code>).
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 5 + FIGURE 5: POST-INFERENCE HEURISTICS & RTS FILTERING  -->
+    <!-- ================================================================ -->
+    <section id="sec-post-inference" class="space-y-5">
+      <div class="space-y-2">
+        <h2 class="text-lg font-bold tracking-tight">5. Post-Inference Heuristics, Safety Barriers &amp; Manifold RTS Filtering</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          Raw per-pixel NOCS predictions alone are insufficient for artifact-free animation across arbitrary unseen topologies, extreme camera focal lengths, and brief occlusions. Once <code>NocsPoseNet</code> (and, in monocular mode, <code>RigAgnosticJointPrior</code>) produces dense fields, MoveDaRig runs a deterministic, zero-bone-name geometric post-inference pipeline spanning correspondence hygiene, multi-hypothesis initialization, morphology-agnostic safety barriers, multi-scale crop refinement, and <strong>zero-phase-lag Rauch–Tung–Striebel (RTS) Kalman smoothing</strong> directly on <code>ℝ³</code> and the rotation manifold <code>SO(3)</code>.
+        </p>
+      </div>
+
+      <!-- FIGURE 5 -->
+      <figure class="fig-card bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 no-print">
+          <span class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Figure 5 — Post-Inference Geometric Solve, Safety Barriers &amp; Manifold RTS Pipeline</span>
+          <button onclick="downloadSvg('fig5-svg', 'movedarig-fig5-post-inference-rts.svg')" class="text-xs font-mono px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition cursor-pointer">
+            ↓ Export SVG
+          </button>
+        </div>
+
+        <div class="w-full overflow-x-auto">
+          <svg id="fig5-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 392" class="w-full min-w-[860px] h-auto select-none">
+            <defs>
+              <marker id="f5-arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted-foreground)" />
+              </marker>
+              <marker id="f5-arr-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-1)" />
+              </marker>
+              <marker id="f5-arr-2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-2)" />
+              </marker>
+              <marker id="f5-arr-3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-3)" />
+              </marker>
+              <marker id="f5-arr-4" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-4)" />
+              </marker>
+              <marker id="f5-arr-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--success)" />
+              </marker>
+            </defs>
+
+            <!-- ROW 1 CONTAINER -->
+            <rect x="10" y="10" width="1140" height="184" rx="12" fill="var(--background)" stroke="var(--border)" stroke-width="1.2" />
+            <text x="580" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="var(--muted-foreground)">PER-FRAME CORRESPONDENCE EXTRACTION, MULTI-SCALE REFINEMENT &amp; SAFETY BARRIERS</text>
+
+            <!-- Box 1: Extract & Normalize -->
+            <rect x="22" y="44" width="212" height="136" rx="9" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.5" />
+            <text x="128" y="64" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-1)">1. Extract &amp; Camera Guards</text>
+            <text x="128" y="84" text-anchor="middle" font-size="11.5" fill="var(--foreground)">128² → ≤1,024 pts/view (fg&gt;0.45)</text>
+            <text x="128" y="102" text-anchor="middle" font-size="11.5" fill="var(--foreground)">k=3 k-NN snap · gate &gt;0.25·s</text>
+            <text x="128" y="120" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">Focal norm + −X mirror O(3)</text>
+            <text x="128" y="138" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">Pass-2 zoom + Pass-1 Z gauge</text>
+            <text x="128" y="156" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">Cc=4 / Pass-3 (≥384px guard)</text>
+
+            <!-- Box 2: Stage 1a/1b Root Init -->
+            <rect x="256" y="44" width="212" height="136" rx="9" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.5" />
+            <text x="362" y="64" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-2)">2. Stage 1a/1b Rigid Init</text>
+            <text x="362" y="84" text-anchor="middle" font-size="11.5" fill="var(--foreground)">5-iter IRLS Huber-Kabsch SVD</text>
+            <text x="362" y="102" text-anchor="middle" font-size="11.5" fill="var(--foreground)">Closed-form ray triangulation</text>
+            <text x="362" y="120" text-anchor="middle" font-size="11.5" fill="var(--foreground)">9-yaw (180°/±90°) flip check</text>
+            <text x="362" y="138" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">+ projected sil. miss penalty</text>
+            <text x="362" y="156" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">8-iter 6-DoF PnP → root fold</text>
+
+            <!-- Box 3: Stage 2 Analytical LM + Barriers -->
+            <rect x="490" y="44" width="316" height="136" rx="9" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.6" />
+            <text x="648" y="64" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-3)">3. Stage 2 so(3) LM &amp; Geometric Barriers</text>
+            <text x="648" y="84" text-anchor="middle" font-size="11.5" fill="var(--foreground)">16 iters (8 coarse 2.5×δ + 8 fine), Δθ ≤ 0.55 rad</text>
+            <text x="648" y="102" text-anchor="middle" font-size="11.5" fill="var(--foreground)">Bilateral LCA non-cross (w=400) &amp; trunk ≥0.60</text>
+            <text x="648" y="120" text-anchor="middle" font-size="11.5" fill="var(--foreground)">Ray chirality gate (0.02×) &amp; 135° angle cap</text>
+            <text x="648" y="138" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">Stereo sil. DT (w=20) vs. deadzoned mono (0.03)</text>
+            <text x="648" y="156" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">Adaptive λ∈[1e−5, 1e3] · exact rank-1 GN blocks</text>
+
+            <!-- Box 4: Visibility & Prior Coupling -->
+            <rect x="828" y="44" width="310" height="136" rx="9" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.5" />
+            <text x="983" y="64" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-4)">4. Visibility, P3 Prior &amp; Contacts</text>
+            <text x="983" y="84" text-anchor="middle" font-size="11.5" fill="var(--foreground)">obs_ratio = clamp(joint_obs / 4.0, 0, 1)</text>
+            <text x="983" y="102" text-anchor="middle" font-size="11.5" fill="var(--foreground)">Smooth reg: 14.0 (unobs) → 0.6 core / 0.75 leaf</text>
+            <text x="983" y="120" text-anchor="middle" font-size="11.5" fill="var(--foreground)">P3 prior relaxes rest pull up to −85% (mono)</text>
+            <text x="983" y="138" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">Opt-in ground floor (lowest 12% rest Z)</text>
+            <text x="983" y="156" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">Opt-in planted-contact anti-slide refit</text>
+
+            <!-- Row 1 horizontal arrows -->
+            <line x1="234" y1="112" x2="256" y2="112" stroke="var(--chart-1)" stroke-width="1.6" marker-end="url(#f5-arr-1)" />
+            <line x1="468" y1="112" x2="490" y2="112" stroke="var(--chart-2)" stroke-width="1.6" marker-end="url(#f5-arr-2)" />
+            <line x1="806" y1="112" x2="828" y2="112" stroke="var(--chart-3)" stroke-width="1.6" marker-end="url(#f5-arr-3)" />
+
+            <!-- ROW 2 CONTAINER -->
+            <rect x="10" y="214" width="1140" height="168" rx="12" fill="var(--background)" stroke="var(--success)" stroke-width="1.2" />
+            <text x="580" y="235" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">TEMPORAL COHERENCE, MANIFOLD RTS KALMAN SMOOTHERS &amp; MOTION EXPORT</text>
+
+            <!-- Connector Row 1 -> Row 2 -->
+            <path d="M 983 180 L 983 204 L 154 204 L 154 248" stroke="var(--chart-4)" stroke-width="1.6" fill="none" marker-end="url(#f5-arr-4)" />
+
+            <!-- Box 5: Bidirectional Geodesic Midpoint LM -->
+            <rect x="22" y="248" width="264" height="120" rx="9" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.5" />
+            <text x="154" y="268" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-1)">5. Bidirectional Geodesic LM</text>
+            <text x="154" y="288" text-anchor="middle" font-size="11.5" fill="var(--foreground)">Forward warm-start θ_{t−1} → θ_t</text>
+            <text x="154" y="306" text-anchor="middle" font-size="11.5" fill="var(--foreground)">2-pass 64-frame chunked LM (w=10–15)</text>
+            <text x="154" y="325" text-anchor="middle" font-size="11" font-family="monospace" fill="var(--foreground)">mid_t = R_{t−1} exp(½ log(R_{t−1}ᵀ R_{t+1}))</text>
+            <text x="154" y="346" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">Symmetric pull · zero phase lag</text>
+
+            <!-- Box 6: Observation Precision Gate -->
+            <rect x="308" y="248" width="248" height="120" rx="9" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.5" />
+            <text x="432" y="268" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-2)">6. Observation Precision Gate</text>
+            <text x="432" y="289" text-anchor="middle" font-size="11" font-family="monospace" fill="var(--foreground)">r_t = obs_t / median(obs)</text>
+            <text x="432" y="309" text-anchor="middle" font-size="11" font-family="monospace" fill="var(--foreground)">prec_t = r_t² (r_t &lt; 1), else min(r_t, 2)</text>
+            <text x="432" y="330" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">Occluded / blackout frames → prec → 0</text>
+            <text x="432" y="349" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">Feeds exact per-frame/joint R_t⁻¹</text>
+
+            <!-- Box 7: FP64 Info-Form CV + SO(3) Manifold RTS -->
+            <rect x="578" y="248" width="342" height="120" rx="9" fill="var(--card)" stroke="var(--success)" stroke-width="1.7" />
+            <text x="749" y="268" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">7. FP64 Info-Form CV &amp; SO(3) RTS Smoothers</text>
+            <text x="749" y="288" text-anchor="middle" font-size="11.5" fill="var(--foreground)">Root trans: Info-Form CV RTS (Λ = P⁻¹ + prec·e₁e₁ᵀ)</text>
+            <text x="749" y="307" text-anchor="middle" font-size="11.5" fill="var(--foreground)">Joint rot: 4-iter Manifold SO(3) Min-Accel RTS</text>
+            <text x="749" y="326" text-anchor="middle" font-size="11" font-family="monospace" fill="var(--foreground)">δ_t = log(R_ref,tᵀ R_obs,t) → R ← R exp(δ*)</text>
+            <text x="749" y="348" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">q = 1.0 stereo / 0.2–0.3 mono · &lt;0.002 mm drift</text>
+
+            <!-- Box 8: Export Post-Processing -->
+            <rect x="942" y="248" width="196" height="120" rx="9" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.5" />
+            <text x="1040" y="268" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-3)">8. Export Post-Process</text>
+            <text x="1040" y="289" text-anchor="middle" font-size="11.5" fill="var(--foreground)">Exact FK / LBS (det = +1)</text>
+            <text x="1040" y="308" text-anchor="middle" font-size="11.5" fill="var(--foreground)">Seamless SO(3) loop closure</text>
+            <text x="1040" y="327" text-anchor="middle" font-size="11.5" fill="var(--foreground)">Treadmill root extraction</text>
+            <text x="1040" y="348" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground)">BVH / FBX / GLB output</text>
+
+            <!-- Row 2 horizontal arrows -->
+            <line x1="286" y1="308" x2="308" y2="308" stroke="var(--chart-1)" stroke-width="1.6" marker-end="url(#f5-arr-1)" />
+            <line x1="556" y1="308" x2="578" y2="308" stroke="var(--chart-2)" stroke-width="1.6" marker-end="url(#f5-arr-2)" />
+            <line x1="920" y1="308" x2="942" y2="308" stroke="var(--success)" stroke-width="1.6" marker-end="url(#f5-arr-ok)" />
+          </svg>
+        </div>
+
+        <figcaption class="text-xs text-[var(--muted-foreground)] leading-relaxed pt-2 border-t border-[var(--border)]">
+          <strong>Figure 5 — Complete Post-Inference Geometric &amp; Temporal Filtering Pipeline.</strong> Every heuristic is strictly topology-agnostic (zero bone names or species heuristics) and runs identically in the native Rust+CUDA engine (<code>movedarig-nocs.exe</code>) and Python reference.
+        </figcaption>
+      </figure>
+
+      <!-- Detailed Post-Inference Cards (2x2 Grid) -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">5.1 Correspondence Hygiene, Multi-Scale Crops &amp; Camera Guards</h3>
+          <ul class="text-xs paper-prose text-[var(--muted-foreground)] list-disc pl-4 space-y-1.5">
+            <li><strong>Stratified Extraction &amp; Rest-Surface Snapping:</strong> Foreground pixels (<code>fg &gt; 0.45</code>) on the <code>128×128</code> map are compactly capped at <code>1,024 pts/view</code>. Each predicted rest coordinate is snapped onto the mesh via <code>k = 3</code> inverse-distance k-NN skinning; outliers farther than <code>0.25 · s</code> from the rest surface are discarded, and per-pixel confidence weights are normalized and clamped to <code>[0, 4]</code> with focal-length scaling <code>(f/W)/1.25</code>.</li>
+            <li><strong>Pass-2 Dynamic Crop-Zoom &amp; Depth Gauge:</strong> Whenever the foreground bounding box admits a <code>≥ 1.25×</code> zoom (<code>margin = 0.12</code>, 5-frame temporal box smoothing), MoveDaRig crops and re-runs perception. Crucially, Pass-2 relative depth is resampled against the masked Pass-1 depth gauge (<code>crop_calibrated_depth</code>) to eliminate OOD zoom depth bias.</li>
+            <li><strong>Cascade Nyquist Guard &amp; Core-Mass ROI:</strong> The Stage-2 co-cropped cascade (<code>Cc = 4</code> stereo / opt-in <code>Cc = 3</code> mono) enforces a minimum native source floor of <code>384 px</code> so low-resolution videos are never degraded by blurry over-zooming. On elongated or sparse silhouettes (aspect <code>≥ 1.35</code> or fill <code>≤ 0.24</code>), Pass-3 focuses an additional morphology-agnostic core-mass ROI crop.</li>
+            <li><strong>Automatic Camera Invariance:</strong> Stereo scenes with <code>−X</code> reflections are wrapped in an exact <code>O(3)</code> mirror equivariance wrapper preserving <code>det = +1</code>; extreme telephoto Plücker rays (<code>f/W &gt; 2.5</code>) are clamped to <code>1.5</code> with near/far depth bounds at <code>±2.8 · s</code>.</li>
+          </ul>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">5.2 Rigid Init &amp; Morphology-Agnostic Safety Barriers</h3>
+          <ul class="text-xs paper-prose text-[var(--muted-foreground)] list-disc pl-4 space-y-1.5">
+            <li><strong>Stage 1a/1b Global Root Initialization:</strong> 5-iteration IRLS Huber-Kabsch SVD (<code>δ = 0.15 · s</code>) feeds closed-form weighted 3D ray triangulation for translation, followed by a <strong>9-hypothesis yaw/flip disambiguation</strong> (<code>180°</code> / <code>±90°</code> candidates scored jointly by 2D ray, 3D, and projected silhouette miss penalty) and 8-iteration 6-DoF rigid PnP before folding global orientation cleanly into the root joint (<code>R_global = I</code>).</li>
+            <li><strong>Auto-Detected Bilateral Non-Crossing &amp; Anti-Flip:</strong> Mirror-symmetric bone pairs are discovered purely from rest-pose geometry (symmetry axis X/Y, tolerance <code>0.10 · s</code>, minimum separation <code>0.16 · s</code>). During Stage-2 LM, an LCA-frame barrier (<code>w = 400</code>, <code>sep ≥ 0.02 · sep₀</code>) prevents left/right limbs from crossing with Jacobians masked strictly below the lowest common ancestor, while a trunk anti-flip barrier enforces <code>u_lat(lca) · u_lat(root) ≥ 0.60</code>.</li>
+            <li><strong>Ray Chirality Gate &amp; Soft Joint Excursion Limit:</strong> Pixel rays whose NOCS assignment contradicts the root midline under strong lateral observability (<code>&gt; 0.5</code>) are downweighted by <code>0.02×</code>. Non-root joints carry a soft <code>135°</code> (<code>2.35 rad</code>) hinge penalty (<code>w = 10.0</code>) assembled as an exact rank-1 Gauss-Newton block <code>w · u uᵀ</code>.</li>
+            <li><strong>Visibility-Adaptive Regularization &amp; Contacts:</strong> Each joint's observation ratio <code>obs_ratio = clamp(joint_obs / 4.0, 0, 1)</code> smoothly interpolates its rest-pose stabilizer from <code>reg_unobserved = 14.0</code> down to <code>0.6</code> (core) or <code>0.75</code> (leaf, <code>1.25×</code>) — and is relaxed by up to <code>−85%</code> wherever <code>RigAgnosticJointPrior</code> reports high confidence. Optional ground-floor (lowest <code>12%</code> rest Z) and planted-contact anti-slide refits prevent foot skate on traveling or treadmill clips.</li>
+          </ul>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">5.3 Bidirectional Geodesic Midpoint LM &amp; Observation Precision</h3>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            Independent per-frame solves leave residual frame-to-frame micro-jitter and can snap toward the rest pose during transient single-frame dropouts. MoveDaRig resolves temporal coupling in two coupled stages before Kalman filtering:
+          </p>
+          <ul class="text-xs paper-prose text-[var(--muted-foreground)] list-disc pl-4 space-y-1.5">
+            <li><strong>Forward Warm-Start + 2-Pass Chunked Bidirectional LM:</strong> Frame <code>t</code> initializes from <code>θ_{t−1}</code>, then two 64-frame chunked Gauss-Newton refinement passes (<code>w_temp = 10–15</code>) attract each joint toward the exact <code>SO(3)</code> geodesic midpoint of its two neighbors:
+              <div class="eq-box text-[11px] bg-[var(--background)] border border-[var(--border)] rounded px-2.5 py-1.5 mt-1 text-[var(--foreground)]">
+                R_mid,t = R_{t−1} · exp( ½ · log( R_{t−1}ᵀ R_{t+1} ) )
+              </div>
+              Because the midpoint is symmetric in time, it smooths across short occlusions with <strong>zero causal phase lag</strong>.
+            </li>
+            <li><strong>Quadratic Observation-Precision Gate:</strong> Per-frame root support and per-joint correspondence counts are normalized against the clip median (<code>r_t = obs_t / median(obs)</code>) with a quadratic dropoff <code>prec_t = r_t²</code> whenever <code>r_t &lt; 1</code> (capped at <code>2.0</code> above median). Heavily occluded or blackout frames automatically drop toward <code>prec_t → 0</code>, telling downstream RTS smoothers to coast dynamically on velocity rather than chasing noisy measurements.</li>
+          </ul>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">5.4 FP64 Information-Form CV &amp; Manifold SO(3) RTS Smoothers</h3>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            Final trajectory refinement runs two exact <code>O(T)</code> <strong>Rauch–Tung–Striebel (RTS)</strong> fixed-interval Kalman smoothers in <code>FP64</code> (forward filter + backward RTS smoother — zero lag, exact covariance propagation):
+          </p>
+          <ul class="text-xs paper-prose text-[var(--muted-foreground)] list-disc pl-4 space-y-1.5">
+            <li><strong>Root Translation (<code>rts_smooth_cv</code>):</strong> Operates on scale-normalized <code>global_trans / s</code> with constant-velocity state <code>x_t = [p_t, v_t]ᵀ</code>, process noise <code>Q = q_trans · [[¼, ½], [½, 1]]</code> (<code>q_trans = 1.0</code> stereo / <code>0.20</code> mono), and <strong>Information-Form measurement update</strong> <code>Λ_t = P_{t|t−1}⁻¹ + prec_t · e₁ e₁ᵀ</code>. Writing the update in precision space guarantees exact numerical stability even when <code>prec_t = 0</code> (complete occlusion / blackout).</li>
+            <li><strong>Joint Rotations (<code>rts_smooth_so3_manifold</code>):</strong> Naive Euler or quaternion filtering suffers from sign flips and <code>±π</code> cut-locus artifacts. Instead, MoveDaRig runs <strong>4 Gauss-Newton iterations directly on <code>SO(3)</code></strong>: each pass projects observed rotations into the local tangent space around the current smoothed trajectory <code>δ_t = log(R_ref,tᵀ R_obs,t) ∈ ℝ³</code>, solves the exact constant-velocity minimum-acceleration RTS smoother (<code>q_rot = 1.0</code> stereo / <code>0.30</code> mono) weighted by per-joint <code>prec_{t,j}</code>, and retracts via <code>R_ref,t ← R_ref,t · exp(δ*_t)</code>. Because rotations never leave <code>SO(3)</code>, bone-length drift stays below <code>0.0013 mm</code>.</li>
+            <li><strong>Optional Motion Post-Processing:</strong> <code>find_seamless_loop</code> / <code>make_seamless_loop</code> distribute start–end loop discrepancies smoothly on <code>SO(3)</code> and <code>ℝ³</code>, while <code>extract_root_motion</code> converts stationary treadmill cycles into traveling world-space locomotion from detected planted contacts.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Honest Note on Occlusion Dynamics -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 text-xs paper-prose text-[var(--muted-foreground)]">
+        <strong class="text-[var(--foreground)]">How occlusions are actually handled end-to-end:</strong> MoveDaRig does <em>not</em> blindly snap occluded limbs back to the rest pose. Five mechanisms cooperate across time and geometry: (1) frozen <strong>V-JEPA 2.1</strong> motion features and (2) <strong>1D-RoPE temporal attention</strong> propagate visual evidence across frames; (3) <code>RigAgnosticJointPrior</code> completes 100%-occluded far-side limbs in monocular views (relaxing rest regularization up to <code>−85%</code>); (4) <strong>2-pass bidirectional geodesic midpoint LM</strong> couples frames <code>t−1</code> and <code>t+1</code>; and (5) the <strong>precision-gated FP64 RTS smoothers</strong> dynamically interpolate across dropped observations (<code>prec → 0</code>). Only when a joint remains completely unobserved for a sustained span without prior supervision (e.g. a permanently hidden stereo appendage) does the gentle <code>reg_unobserved</code> prior prevent singular <code>JᵀWJ</code> drift.
+      </div>
+
+      <!-- TABLE 2: Post-Inference Heuristics Quick Reference -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2">
+        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 2 — Post-Inference Heuristics, Safety Barriers &amp; RTS Filter Defaults</div>
+        <table class="w-full text-xs text-left border-collapse min-w-[660px]">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+              <th class="py-2 pr-3 font-medium">Stage / Mechanism</th>
+              <th class="py-2 px-3 font-medium">Key Parameter Defaults</th>
+              <th class="py-2 pl-3 font-medium">Failure Mode Prevented</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--border)] font-mono">
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Stratified Extraction &amp; k-NN Snap</td>
+              <td class="py-2 px-3"><code>fg&gt;0.45</code>, <code>≤1,024 pts/view</code>, <code>k=3</code>, outlier <code>&gt;0.25·s</code></td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Background bleed &amp; off-surface correspondence outliers</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Multi-Hypothesis Root Init</td>
+              <td class="py-2 px-3">5-iter Huber-Kabsch (<code>δ=0.15·s</code>), 9 yaws, 8-iter PnP</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]"><code>180°</code> front/back flips on symmetric silhouettes</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Stage-2 Coarse-to-Fine LM</td>
+              <td class="py-2 px-3">16 iters (8 coarse <code>2.5×δ</code> + 8 fine), <code>Δθ≤0.55 rad</code>, <code>λ∈[1e−5,1e3]</code></td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Local minima on fast poses &amp; singular Jacobian steps</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Bilateral LCA &amp; Trunk Anti-Flip</td>
+              <td class="py-2 px-3"><code>w=400</code>, <code>sep≥0.02·sep₀</code>, trunk dot <code>≥0.60</code>, chirality <code>0.02×</code></td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Left/right limb swaps &amp; twisted torsos (0% mirror swaps)</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Joint Excursion &amp; Silhouette Terms</td>
+              <td class="py-2 px-3"><code>θ_max=2.35 rad</code> (<code>w=10</code>); stereo DT <code>w=20</code> / mono deadzone <code>0.03</code></td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Anatomical hyper-rotation &amp; monocular <code>−Z</code> scale inflation</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Multi-Scale Crop &amp; Cascade Guards</td>
+              <td class="py-2 px-3">Zoom <code>≥1.25×</code> (+ Pass-1 Z gauge), Nyquist floor <code>≥384 px</code></td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Small-subject pixel starvation &amp; OOD crop depth drift</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Bidirectional Geodesic LM</td>
+              <td class="py-2 px-3">2 passes, 64-frame chunks, <code>w_temp=10–15</code></td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">High-frequency solver pops &amp; single-frame occlusion snaps</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">FP64 CV + Manifold SO(3) RTS</td>
+              <td class="py-2 px-3">Info-form CV (<code>q_t=1.0/0.20</code>), 4-iter SO(3) (<code>q_r=1.0/0.30</code>)</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Tracking jitter, blackout spikes, quaternion flips &amp; lag</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 6: EXPERIMENTAL SETUP, DATASETS & COMPUTE BUDGET         -->
+    <!-- ================================================================ -->
+    <section id="sec-experiments" class="space-y-5">
+      <div class="space-y-2">
+        <h2 class="text-lg font-bold tracking-tight">6. Experimental Conditions, Datasets &amp; Compute Budget</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          The entire MoveDaRig stack — corpus preprocessing, multi-stage training, weight-space programming, monocular kinematic prior, IFT coupling, and zero-Python native inference — was developed and trained end-to-end on a <strong>single consumer workstation</strong> with one NVIDIA RTX 5090 GPU, demonstrating that rig-agnostic 3D motion transfer does not require datacenter clusters.
+        </p>
+      </div>
+
+      <!-- Hardware & Runtime Cards -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1.5">
+          <div class="text-xs font-mono font-semibold" style="color: var(--chart-1)">Compute Workstation</div>
+          <div class="text-sm font-bold">1× NVIDIA RTX 5090 (32 GiB)</div>
+          <ul class="text-xs paper-prose text-[var(--muted-foreground)] list-disc pl-4 space-y-0.5">
+            <li>Blackwell <code>sm_120</code> (<code>32,607 MiB</code> VRAM, driver <code>617.14</code>), BF16 compute + FP32 master weights &amp; EMA</li>
+            <li>AMD Ryzen 9 9950X (<code>16 cores / 32 threads</code>), <code>93.6 GiB</code> system RAM</li>
+            <li><code>2.10 TB</code> on-disk training corpus &amp; checkpoints on a single local workstation</li>
+          </ul>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1.5">
+          <div class="text-xs font-mono font-semibold" style="color: var(--success)">Inference Latency (RTX 5090)</div>
+          <div class="text-sm font-bold">Native Rust + CUDA End-to-End Speed</div>
+          <ul class="text-xs paper-prose text-[var(--muted-foreground)] list-disc pl-4 space-y-0.5">
+            <li><strong>Monocular + P3/P4 + RTS:</strong> <code>270–299 ms/frame</code> (<code>3.3–3.7 fps</code> on a 22-joint rig, 384-frame sequence)</li>
+            <li><strong>Stereo + Cc=4 Cascade + RTS:</strong> <code>841 ms/frame</code> (<code>1.19 fps</code> full two-pass render-and-refine)</li>
+            <li><strong>Rigid FK Bone Drift:</strong> <code>0.0011–0.0013 mm</code> max across all 384 frames</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- TABLE 3: Datasets & Preprocessing -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2.5">
+        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 3 — Training Corpus Composition, Split Separation &amp; Preprocessing Pipeline</div>
+        <table class="w-full text-xs text-left border-collapse min-w-[660px]">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+              <th class="py-2 pr-3 font-medium">Corpus Split / Asset Supply</th>
+              <th class="py-2 px-3 font-medium">Families (Rigs)</th>
+              <th class="py-2 px-3 font-medium">Paired Stereo Renders</th>
+              <th class="py-2 pl-3 font-medium">Composition, Licensing &amp; Separation Policy</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--border)] font-mono">
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Closed Base Supply (Articulation-XL 2.0, Rig-XL, MObjaverse)</td>
+              <td class="py-2 px-3">14,168 train / 1,058 held</td>
+              <td class="py-2 px-3">Included below</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Processed public releases with original texture restoration (<code>30.9 h</code> initial prep)</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Extended Supply — Recovered Upstream Originals (Articulation-XL / Rig-XL URLs)</td>
+              <td class="py-2 px-3">+7,078 train / 0 held</td>
+              <td class="py-2 px-3">Included below</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Public Objaverse/Sketchfab &amp; GitHub source files fetched for texture recovery, imported directly with native rigs &amp; textures</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Extended Supply — Objaverse 1.0 Animated + UniMate</td>
+              <td class="py-2 px-3">+3,578 train / +368 held</td>
+              <td class="py-2 px-3">Included below</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">ODC-By / CC animated meshes (<code>54.9 GB</code> raw) + UniMate subset (<code>+6</code> held)</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Extended Supply — CC0 Creature &amp; Rig Packs</td>
+              <td class="py-2 px-3">+39 train / +4 held</td>
+              <td class="py-2 px-3">Included below</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Quaternius (5 packs, +29), Mesh2Motion (+9/+4), KayKit Skeletons (+1)</td>
+            </tr>
+            <tr class="font-semibold">
+              <td class="py-2 pr-3 font-sans" style="color: var(--primary)">Final TRAIN Split (Animation-First Policy)</td>
+              <td class="py-2 px-3" style="color: var(--primary)">25,157</td>
+              <td class="py-2 px-3" style="color: var(--primary)">8,716,610</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">~24.1% authored clips (up to 180×3 views) + ~75.9% random poses (316–616/rig)</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Unseen Validation / Test Splits</td>
+              <td class="py-2 px-3">155 val / 980 test</td>
+              <td class="py-2 px-3">59,210 / 339,425</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Zero-overlap family separation via URL normalization + rest-geometry audit</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Protected Test Split (Sealed, 1-Shot Blind)</td>
+              <td class="py-2 px-3">352</td>
+              <td class="py-2 px-3">130,975</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]"><strong>Evaluated strictly once post-freeze</strong> — zero architecture, hyperparameter, WSP, or solver tuning</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans text-[var(--muted-foreground)]">Quality Exclusions (Color-Loss Audit)</td>
+              <td class="py-2 px-3 text-[var(--muted-foreground)]">133</td>
+              <td class="py-2 px-3 text-[var(--muted-foreground)]">42,514</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Excluded from training &amp; evaluation</td>
+            </tr>
+            <tr class="font-bold">
+              <td class="py-2 pr-3 font-sans">Total Curated Corpus (+ Authored Video Clips)</td>
+              <td class="py-2 px-3">26,777 families</td>
+              <td class="py-2 px-3">9,288,734 pairs</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]"><code>2.10 TB</code> total corpus · + <code>1,899</code> train / <code>101</code> unseen val <code>T=16</code> clips (from <code>7,775</code> bindings)</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="text-xs paper-prose text-[var(--muted-foreground)] pt-1">
+          <strong>Explicitly Excluded Datasets:</strong> <code>Truebones Zoo</code>, <code>Mixamo</code>, <code>Poly Pizza</code>, <code>VRoid</code>, <code>Anymate</code>, <code>TailorRig</code>, <code>3DBiCar</code>, and <code>Rocketbox</code> were explicitly barred during supply curation (gated/paid licenses, ML training restrictions, untextured assets, or texture-staging refusal). Zero Truebones Zoo or Mixamo frames enter any training or validation split.
+        </p>
+      </div>
+
+      <!-- TABLE 4: Complete Preprocessing & Training Compute Budget -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2">
+        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 4 — End-to-End Preprocessing &amp; Training Compute Schedule (1× RTX 5090, 32 GiB)</div>
+        <table class="w-full text-xs text-left border-collapse min-w-[680px]">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+              <th class="py-2 pr-3 font-medium">Pipeline Stage</th>
+              <th class="py-2 px-3 font-medium">Resolution / Steps / Batch</th>
+              <th class="py-2 px-3 font-medium">Engine &amp; Peak VRAM</th>
+              <th class="py-2 px-3 font-medium">Wall Time</th>
+              <th class="py-2 pl-3 font-medium">Key Outcome / Throughput</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--border)] font-mono">
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">0a. Full Corpus Preprocessing</td>
+              <td class="py-2 px-3">26,777 rigs → 9.29M stereo pairs</td>
+              <td class="py-2 px-3">Rust+CUDA (16c + 5090)</td>
+              <td class="py-2 px-3 font-semibold">48.2 h</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">One-time <code>2.10 TB</code> animation-first corpus build</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">0b. Geometry-Repair &amp; Quality Audit</td>
+              <td class="py-2 px-3">Selective rerender + validation</td>
+              <td class="py-2 px-3">Rust+CUDA (8.4 GiB)</td>
+              <td class="py-2 px-3">21.2 min</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]"><code>16.7 min</code> GPU render + <code>4.5 min</code> validation pass</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">1a. Base Stage 1 (Epochs 1–4, Coarse)</td>
+              <td class="py-2 px-3">192²→48², 160k st, 4×32, unfrz=6</td>
+              <td class="py-2 px-3">Rust+CUDA BF16</td>
+              <td class="py-2 px-3">9.6 h</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Up to <code>740 pairs/s</code> · <code>0</code> NaNs</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">1b. Base Stage 2 (Epochs 1–4, Mid-Res)</td>
+              <td class="py-2 px-3">384²→96², 50k st, 2×12×3, unfrz=12</td>
+              <td class="py-2 px-3">Rust+CUDA BF16 (15.9 GiB)</td>
+              <td class="py-2 px-3">8.5 h</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]"><code>24.1M</code> cumulative poses · ~<code>368 W</code>, <code>98%</code> GPU util</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">2. Base Epoch 5 (Camera Zoom Aug)</td>
+              <td class="py-2 px-3">45k S1 + 50k S2 (<code>zoom=0.30</code>)</td>
+              <td class="py-2 px-3">Rust+CUDA BF16</td>
+              <td class="py-2 px-3">10.4 h</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]"><code>33.5M</code> cum. poses · <code>4.2 h</code> S1 + <code>6.2 h</code> S2 · <code>0</code> NaNs</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">3. Phase 2 Temporal Co-Training</td>
+              <td class="py-2 px-3">1,600 st, 60% T=16 clips + 40% PBR</td>
+              <td class="py-2 px-3">PyTorch BF16 (spatial ❄)</td>
+              <td class="py-2 px-3">31.7 min</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Only <code>2.52M</code> temporal params updated · 0 static drift</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">4. High-Res Cascade WSD (512 + Cc=4)</td>
+              <td class="py-2 px-3">512²→128², 58k st (52k + 6k decay)</td>
+              <td class="py-2 px-3">PyTorch BF16 (11.7 GiB)</td>
+              <td class="py-2 px-3">7.2 h</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]"><code>2.24 steps/s</code> · real-PBR co-cropped cascade · <code>0</code> NaNs</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">5. 6-Cycle Pure WSP + P1 Solver</td>
+              <td class="py-2 px-3">391 params (0.00088%) + ray-space</td>
+              <td class="py-2 px-3">Deterministic (no train)</td>
+              <td class="py-2 px-3" style="color: var(--success)">0 min</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]"><code>−70.0%</code> 4-view mono error at zero GPU training cost</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">6. P3 RigAgnosticJointPrior</td>
+              <td class="py-2 px-3">2,400 st, frozen NocsPoseNet (12.3M)</td>
+              <td class="py-2 px-3">PyTorch BF16 (3.1 GiB)</td>
+              <td class="py-2 px-3">10.0 min</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]"><code>4.01 steps/s</code> · 100%-occ joint error <code>42.4° → 35.2°</code></td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">7. P4 1-Step IFT LM Coupling</td>
+              <td class="py-2 px-3">1,000 st (<code>jp 1.5e−4</code>, <code>head 8e−6</code>)</td>
+              <td class="py-2 px-3">PyTorch BF16 (6.4 GiB)</td>
+              <td class="py-2 px-3">9.2 min</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]"><code>1.81 steps/s</code> · end-to-end LM grad coupling · 0 stereo drift</td>
+            </tr>
+            <tr class="font-bold">
+              <td class="py-2 pr-3 font-sans" style="color: var(--success)">Total Neural Training (Stages 1–7)</td>
+              <td class="py-2 px-3">368k steps · 56.89M unified params</td>
+              <td class="py-2 px-3">1× RTX 5090 (≤15.9 GiB)</td>
+              <td class="py-2 px-3" style="color: var(--success)">36.5 h</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]"><strong>~85.1 h total</strong> including one-time <code>48.6 h</code> corpus preprocessing</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 7: ZERO-SHOT RESULTS SUMMARY                             -->
+    <!-- ================================================================ -->
+    <section id="sec-results" class="space-y-5">
+      <div class="space-y-1.5">
+        <h2 class="text-lg font-bold tracking-tight">7. Zero-Shot Performance Summary (Stereo &amp; Monocular)</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          All evaluations below are strictly <strong>zero-shot</strong> on unseen skeletal topologies never observed during training (zero joint names, zero per-asset fine-tuning). Our headline <strong>352-rig sealed blind test</strong> (<code>protected_test</code>, <code>5,632</code> poses per mode) was held completely untouched throughout development and evaluated <strong>strictly once after freezing the v1 model</strong> — confirming zero overfitting of architecture, hyperparameters, WSP edits, or solver settings.
+        </p>
+      </div>
+
+      <!-- TABLE 5: Unified Unseen Multi-Topology Benchmarks (Sealed Blind Test + Validation) -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 5 — Unseen Multi-Topology Zero-Shot Benchmarks (352-Rig Sealed Blind Test &amp; 155-Rig Validation)</div>
+          <span class="text-[11px] font-mono px-2 py-0.5 rounded border border-[var(--border)]" style="color: var(--success)">Blind Split Evaluated Strictly Once · Zero Overfit</span>
+        </div>
+        <table class="w-full text-xs text-left border-collapse min-w-[700px]">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+              <th class="py-2 pr-3 font-medium">Split / Regime / Source Subset</th>
+              <th class="py-2 px-2 font-medium">Rigs (Poses)</th>
+              <th class="py-2 px-2 font-medium">NOCS L1</th>
+              <th class="py-2 px-2 font-medium">J3D Mean (Med)</th>
+              <th class="py-2 px-2 font-medium">Root° / Non-Root°</th>
+              <th class="py-2 px-2 font-medium">Beat Rest Id</th>
+              <th class="py-2 px-2 font-medium">fg IoU</th>
+              <th class="py-2 pl-2 font-medium">PCK@5%</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--border)] font-mono">
+            <tr class="font-bold">
+              <td class="py-2 pr-3 font-sans" style="color: var(--success)">Sealed Blind Test — Stereo (V=2, 1-Shot)</td>
+              <td class="py-2 px-2">352 (5,632)</td>
+              <td class="py-2 px-2">0.0251</td>
+              <td class="py-2 px-2" style="color: var(--success)">0.0290 (0.0222)</td>
+              <td class="py-2 px-2">11.18° / 20.88°</td>
+              <td class="py-2 px-2" style="color: var(--success)">329/352 (93.5%)</td>
+              <td class="py-2 px-2">0.9916</td>
+              <td class="py-2 pl-2">92.1%</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 pr-3 pl-3 font-sans text-[var(--muted-foreground)]">↳ MObjaverse</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">285 (4,560)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0231</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0271 (0.0217)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">10.88° / 20.67°</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">269/285 (94.4%)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.9919</td>
+              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">92.6%</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 pr-3 pl-3 font-sans text-[var(--muted-foreground)]">↳ Articulation-XL 2.0</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">59 (944)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0356</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0388 (0.0250)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">12.61° / 21.65°</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">52/59 (88.1%)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.9897</td>
+              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">89.4%</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 pr-3 pl-3 font-sans text-[var(--muted-foreground)]">↳ Rig-XL</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">8 (128)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0190</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0244 (0.0222)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">11.03° / 22.44°</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">8/8 (100.0%)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.9922</td>
+              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">94.2%</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 pr-3 pl-3 font-sans font-medium" style="color: var(--success)">↳ Bipeds (morphology subset)</td>
+              <td class="py-1.5 px-2">23 (368)</td>
+              <td class="py-1.5 px-2">0.0221</td>
+              <td class="py-1.5 px-2" style="color: var(--success)">0.0235 (0.0220)</td>
+              <td class="py-1.5 px-2">9.75° / 20.40°</td>
+              <td class="py-1.5 px-2" style="color: var(--success)">23/23 (100.0%)</td>
+              <td class="py-1.5 px-2">0.9885</td>
+              <td class="py-1.5 pl-2">93.8%</td>
+            </tr>
+            <tr class="font-bold">
+              <td class="py-2 pr-3 font-sans" style="color: var(--primary)">Sealed Blind Test — Monocular (V=1, P1+P3+P4)</td>
+              <td class="py-2 px-2">352 (5,632)</td>
+              <td class="py-2 px-2">0.0293</td>
+              <td class="py-2 px-2" style="color: var(--primary)">0.0793 (0.0637)</td>
+              <td class="py-2 px-2">15.30° / 22.70°</td>
+              <td class="py-2 px-2" style="color: var(--primary)">322/352 (91.5%)</td>
+              <td class="py-2 px-2">0.9915</td>
+              <td class="py-2 pl-2">71.7%</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 pr-3 pl-3 font-sans text-[var(--muted-foreground)]">↳ MObjaverse</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">285 (4,560)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0264</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0751 (0.0612)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">14.87° / 22.46°</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">263/285 (92.3%)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.9919</td>
+              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">72.1%</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 pr-3 pl-3 font-sans text-[var(--muted-foreground)]">↳ Articulation-XL 2.0</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">59 (944)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0443</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.1013 (0.0755)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">17.64° / 23.61°</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">51/59 (86.4%)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.9898</td>
+              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">69.8%</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 pr-3 pl-3 font-sans text-[var(--muted-foreground)]">↳ Rig-XL</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">8 (128)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0222</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0645 (0.0666)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">13.37° / 24.72°</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">8/8 (100.0%)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.9924</td>
+              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">74.4%</td>
+            </tr>
+            <tr>
+              <td class="py-1.5 pr-3 pl-3 font-sans font-medium" style="color: var(--primary)">↳ Bipeds (morphology subset)</td>
+              <td class="py-1.5 px-2">23 (368)</td>
+              <td class="py-1.5 px-2">0.0243</td>
+              <td class="py-1.5 px-2" style="color: var(--primary)">0.0733 (0.0694)</td>
+              <td class="py-1.5 px-2">13.35° / 22.44°</td>
+              <td class="py-1.5 px-2" style="color: var(--primary)">23/23 (100.0%)</td>
+              <td class="py-1.5 px-2">0.9883</td>
+              <td class="py-1.5 pl-2">71.6%</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Validation Split — Stereo (V=2)</td>
+              <td class="py-2 px-2">155 (2,480)</td>
+              <td class="py-2 px-2">0.0248</td>
+              <td class="py-2 px-2">0.0259</td>
+              <td class="py-2 px-2">10.62° / 19.96°</td>
+              <td class="py-2 px-2">139/155 (89.7%)</td>
+              <td class="py-2 px-2">0.9907</td>
+              <td class="py-2 pl-2">93.7%</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Validation Split — Monocular (V=1, P1+P3+P4)</td>
+              <td class="py-2 px-2">155 (2,480)</td>
+              <td class="py-2 px-2">0.0297</td>
+              <td class="py-2 px-2">0.0695</td>
+              <td class="py-2 px-2">14.16° / 21.93°</td>
+              <td class="py-2 px-2">143/155 (92.3%)</td>
+              <td class="py-2 px-2">0.9906</td>
+              <td class="py-2 pl-2">72.7%</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="text-xs paper-prose text-[var(--muted-foreground)] pt-1">
+          <strong>Strict One-Shot Blind Protocol:</strong> The 352-rig <code>protected_test</code> split remained completely sealed throughout model design, training, WSP selection, and solver tuning, and was evaluated <strong>once</strong> on the frozen v1 unified checkpoint (SHA-256 <code>8c62c4b5...</code>, <code>512→128</code>, <code>48.2 ms/pose</code> stereo · <code>62.7 ms/pose</code> mono). Metrics match or slightly exceed validation on the exact same checkpoint (<code>NOCS L1 0.0251</code> vs. <code>0.0248</code>; surface anchor <code>0.0242</code> vs. <code>0.0250</code>; <code>fg IoU 0.9916</code> vs. <code>0.9907</code>; rest-identity J3D <code>0.3370</code>, root <code>82.95°</code>, non-root <code>24.26°</code>), ruling out validation overfitting. On continuous 32-frame unseen biped video clips (solid-mesh test cohort, scaled to <code>1.70 m</code> human height), full temporal+RTS transfer achieves <code>4.76 cm</code> median body error in stereo and <code>8.51–9.33 cm</code> root-relative median in monocular (<code>≤ 0.006 mm</code> bone drift).
+        </p>
+      </div>
+
+      <!-- TABLE 6: Monocular P1 -> P4 Ablation -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2">
+        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 6 — Monocular Ablation Progression (P1 → P4) &amp; Stereo Parity on Held-Out Articulated Sequences</div>
+        <table class="w-full text-xs text-left border-collapse min-w-[680px]">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+              <th class="py-2 pr-3 font-medium">Stage / Configuration</th>
+              <th class="py-2 px-2 font-medium">Quadruped Front (22j)</th>
+              <th class="py-2 px-2 font-medium">Quadruped Side (22j)</th>
+              <th class="py-2 px-2 font-medium">Winged Front (32j)</th>
+              <th class="py-2 px-2 font-medium">Winged Side (32j)</th>
+              <th class="py-2 px-2 font-medium">4-View Mean (RGB IoU)</th>
+              <th class="py-2 pl-2 font-medium">Stereo Ref. (Quad. / Winged)</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--border)] font-mono">
+            <tr>
+              <td class="py-2 pr-3 font-sans text-[var(--muted-foreground)]">Baseline (DINOv3 + V-JEPA 2.1 NOCS + image-plane 2D LM)</td>
+              <td class="py-2 px-2">20.88 cm</td>
+              <td class="py-2 px-2">29.14 cm</td>
+              <td class="py-2 px-2">24.20 cm</td>
+              <td class="py-2 px-2">17.70 cm</td>
+              <td class="py-2 px-2">22.98 cm (0.530)</td>
+              <td class="py-2 pl-2 font-semibold">2.22 / 2.06 cm</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">+ P1e (Ray-Space + Centered Z + Silh.)</td>
+              <td class="py-2 px-2">9.10 cm</td>
+              <td class="py-2 px-2">4.32 cm</td>
+              <td class="py-2 px-2">7.30 cm</td>
+              <td class="py-2 px-2">6.83 cm</td>
+              <td class="py-2 px-2">6.89 cm (0.698)</td>
+              <td class="py-2 pl-2 font-semibold">2.22 / 2.06 cm</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">+ P3 (<code>RigAgnosticJointPrior</code>, frozen)</td>
+              <td class="py-2 px-2">9.19 cm</td>
+              <td class="py-2 px-2">4.26 cm</td>
+              <td class="py-2 px-2 font-bold" style="color: var(--success)">7.24 cm</td>
+              <td class="py-2 px-2">6.67 cm</td>
+              <td class="py-2 px-2">6.84 cm (0.699)</td>
+              <td class="py-2 pl-2 font-semibold">2.22 / 2.06 cm</td>
+            </tr>
+            <tr class="font-semibold">
+              <td class="py-2 pr-3 font-sans" style="color: var(--success)">+ P4 (1-Step IFT LM, Unified Model, Python)</td>
+              <td class="py-2 px-2" style="color: var(--success)">8.55 cm</td>
+              <td class="py-2 px-2" style="color: var(--success)">4.07 cm</td>
+              <td class="py-2 px-2">8.29 cm</td>
+              <td class="py-2 px-2" style="color: var(--success)">6.10 cm</td>
+              <td class="py-2 px-2" style="color: var(--success)">6.78 cm (0.703)</td>
+              <td class="py-2 pl-2">2.26 / 2.09 cm</td>
+            </tr>
+            <tr class="font-semibold">
+              <td class="py-2 pr-3 font-sans" style="color: var(--primary)">+ P4 Native Rust+CUDA (Unified Model)</td>
+              <td class="py-2 px-2" style="color: var(--primary)">8.15 cm</td>
+              <td class="py-2 px-2" style="color: var(--primary)">4.02 cm</td>
+              <td class="py-2 px-2" style="color: var(--primary)">7.55 cm</td>
+              <td class="py-2 px-2" style="color: var(--primary)">6.40 cm</td>
+              <td class="py-2 px-2" style="color: var(--primary)">6.53 cm (0.816 sil)</td>
+              <td class="py-2 pl-2" style="color: var(--primary)">2.25 / 2.25 cm</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 8: POSITIONING VS. MOCAPANYTHING V2 & ANYMOVE            -->
+    <!-- ================================================================ -->
+    <section id="sec-comparison" class="space-y-5">
+      <div class="space-y-2">
+        <h2 class="text-lg font-bold tracking-tight">8. Positioning vs. Related Systems (MoCapAnything V2 &amp; AnyMove)</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          MoveDaRig sits at the intersection of <strong>universal monocular skeleton mocap</strong> (exemplified by <strong>MoCapAnything V1/V2</strong>, Gong et al., <code>arXiv:2512.10881</code> / <code>2604.28130v4</code>) and <strong>multi-view AI-video creature retargeting</strong> (exemplified by <strong>AnyMove</strong>, <code>patch-gg/anymove</code>). The table and breakdown below summarize the key architectural differences, verified strengths, and honest trade-offs against each approach.
+        </p>
+      </div>
+
+      <!-- TABLE 7: Side-by-Side Comparison -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2">
+        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 7 — Architectural &amp; Operational Comparison: MoveDaRig vs. MoCapAnything V2 vs. AnyMove</div>
+        <table class="w-full text-xs text-left border-collapse min-w-[700px]">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+              <th class="py-2 pr-3 font-medium">Dimension</th>
+              <th class="py-2 px-3 font-medium" style="color: var(--primary)">MoveDaRig (Ours)</th>
+              <th class="py-2 px-3 font-medium">MoCapAnything V2 (<code>2604.28130</code>)</th>
+              <th class="py-2 pl-3 font-medium">AnyMove (<code>patch-gg/anymove</code>)</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--border)]">
+            <tr>
+              <td class="py-2 pr-3 font-medium">Core Paradigm</td>
+              <td class="py-2 px-3">Dense canonical NOCS + analytical <code>so(3)</code> LM + root-rel Prior (P3) &amp; 1-step IFT (P4)</td>
+              <td class="py-2 px-3 text-[var(--muted-foreground)]">Mesh-free feed-forward neural <code>Video → 3D Joints → 6D Rotations</code> (GL-GMHA)</td>
+              <td class="py-2 pl-3 text-[var(--muted-foreground)]">Per-creature DINOv2 joint reader + shared-Y 3D pinning + PyTorch FK fit</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-medium">Per-Asset Training</td>
+              <td class="py-2 px-3 font-mono font-semibold" style="color: var(--success)">0 min (zero-shot, 1 universal model)</td>
+              <td class="py-2 px-3 font-mono">0 min (zero-shot, 1 universal model)</td>
+              <td class="py-2 pl-3 font-mono text-[var(--muted-foreground)]">24–45 min GPU + synthetic dataset / rig</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-medium">Reference / Texture Req.</td>
+              <td class="py-2 px-3"><strong>Rest-pose rig only</strong> (unmodified PBR textures; 2 canonical renders)</td>
+              <td class="py-2 px-3 text-[var(--muted-foreground)]">Rest skeleton + <strong>1 non-rest animated reference frame</strong> <code>(I_ref, p_ref, r_ref)</code></td>
+              <td class="py-2 pl-3 text-[var(--muted-foreground)]">Mandatory neon <code>legpaint</code> color coding on limbs + dedicated weights (~355 MB/rig)</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-medium">Camera &amp; Views</td>
+              <td class="py-2 px-3"><strong>Monocular (V=1) &amp; Stereo (V=2)</strong>; calibrated <code>(K, E)</code> via Plücker rays</td>
+              <td class="py-2 px-3 text-[var(--muted-foreground)]"><strong>Monocular only (V=1)</strong>; uncalibrated in-the-wild RGB video</td>
+              <td class="py-2 pl-3 text-[var(--muted-foreground)]"><strong>Split-screen front+side only</strong> (synchronized vertical Y axis)</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-medium">Output Space &amp; Rigidity</td>
+              <td class="py-2 px-3"><strong>Metric 6-DOF world <code>(R, t)</code></strong>, sub-2px reprojection, <code>≤0.0013 mm</code> bone drift, ground/contact physics</td>
+              <td class="py-2 px-3 text-[var(--muted-foreground)]">Normalized <strong>root-relative</strong> camera space <code>[-1,1]³</code>; no mesh/silhouette lock or metric translation</td>
+              <td class="py-2 pl-3 text-[var(--muted-foreground)]">3D skeleton FK fit from orthographic front/side pinned joints</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-medium">Skeleton &amp; Data Assumptions</td>
+              <td class="py-2 px-3"><strong>Zero joint names</strong>, arbitrary topology, zero static-joint oracle; zero Truebones Zoo</td>
+              <td class="py-2 px-3 text-[var(--muted-foreground)]">T5 joint-name embeddings, <code>J≤150</code> single-root, static-joint flags; trained on Truebones Zoo + Objaverse</td>
+              <td class="py-2 pl-3 text-[var(--muted-foreground)]">Arbitrary per-asset skeleton (no large pretraining corpus needed)</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-medium">Training &amp; Runtime</td>
+              <td class="py-2 px-3 font-mono">36.5 h on 1× RTX 5090 · Native Rust+CUDA 270–299 ms (mono) / 841 ms (stereo)</td>
+              <td class="py-2 px-3 font-mono text-[var(--muted-foreground)]">~1 day on 8× V100 · Python/DINOv2 ~417 ms/frame (T=48)</td>
+              <td class="py-2 pl-3 font-mono text-[var(--muted-foreground)]">0 h upfront (+24–45 min/rig) · Python + Blender + PyTorch</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Detailed Pros/Cons Breakdown Cards -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <!-- Card 1: vs MoCapAnything V2 -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+          <h3 class="text-sm font-bold">8.1 MoveDaRig vs. MoCapAnything V2</h3>
+          <div class="space-y-1.5 text-xs paper-prose text-[var(--muted-foreground)]">
+            <div class="font-semibold" style="color: var(--success)">Where MoveDaRig Wins</div>
+            <ul class="list-disc pl-4 space-y-1">
+              <li><strong>Rest-pose only (no animated reference frame):</strong> Analytical <code>inverse_bind</code> &amp; post-scale orthonormalization resolve arbitrary bone axes and <code>det = −1</code> mirrors exactly (<code>&lt; 10⁻⁶</code>). MoCapAnything V2 degrades sharply when falling back from a non-rest reference pair to rest pose (<code>14.4° → 19.4°</code> Zoo-Unseen; <code>10.9° → 19.1°</code> Objaverse).</li>
+              <li><strong>True metric 3D, multi-view stereo &amp; physics:</strong> Recovers calibrated world-space <code>(R, t)</code> with multi-view ray triangulation (<code>J3D 0.0290</code> / <code>92.1% PCK@5%</code> on 352 blind rigs; <code>2.1–2.8 cm</code> on held-out articulated sequences), exact silhouette lock, <code>≤ 0.0013 mm</code> bone drift, and optional ground-floor/foot-plant constraints.</li>
+              <li><strong>Zero bone-name / species-prior bias:</strong> Purely geometric NOCS + analytical LBS handles mechanical, winged, or non-biological rigs without pulling out-of-distribution motions toward Truebones animal templates, and requires zero T5 joint names or static-joint oracle flags.</li>
+              <li><strong>Lower training footprint &amp; native deployment:</strong> <code>36.5 h</code> on 1× RTX 5090 (vs. 8× V100) with a standalone zero-Python Rust+CUDA binary running faster per frame in monocular (<code>270–299 ms</code> vs. <code>~417 ms</code>).</li>
+            </ul>
+            <div class="font-semibold pt-1" style="color: var(--warning)">Where MoCapAnything V2 Wins (Our Trade-Offs)</div>
+            <ul class="list-disc pl-4 space-y-1">
+              <li><strong>Uncalibrated in-the-wild monocular video:</strong> Runs directly on arbitrary uncalibrated RGB clips without known intrinsics/extrinsics <code>(K, E)</code>, whereas MoveDaRig relies on camera calibration and still shows larger optical-axis root-depth variance on narrow-FOV front views (<code>8.15 cm</code> vs. <code>4.02 cm</code> side).</li>
+              <li><strong>Long-horizon (<code>T=48</code>) biological occlusion &amp; axial-twist priors:</strong> End-to-end 48-frame training with angular-velocity supervision yields stronger purely-neural twist/occlusion completion on standard animal locomotion (<code>6.5°–15.4°</code> root-relative), trading OOD neutrality for tighter in-domain priors.</li>
+              <li><strong>Direct cross-skeleton retargeting:</strong> Mesh-free joint queries transfer motion across visually mismatched source videos and target rigs directly, whereas MoveDaRig expects visual correspondence between the target character's canonical renders and the video subject.</li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Card 2: vs AnyMove -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+          <h3 class="text-sm font-bold">8.2 MoveDaRig vs. AnyMove (<code>patch-gg/anymove</code>)</h3>
+          <div class="space-y-1.5 text-xs paper-prose text-[var(--muted-foreground)]">
+            <div class="font-semibold" style="color: var(--success)">Where MoveDaRig Wins</div>
+            <ul class="list-disc pl-4 space-y-1">
+              <li><strong>True zero-shot (0 min vs. 24–45 min per creature):</strong> One universal <code>56.9M</code> checkpoint transfers immediately to any new rig — eliminating per-asset synthetic dataset rendering, per-creature DINOv2 training, and storing ~<code>355 MB</code> of bespoke weights per character.</li>
+              <li><strong>Clean PBR textures (no neon <code>legpaint</code>):</strong> Works directly on unmodified character textures and real or standard AI video without painting high-contrast synthetic color bands onto limbs.</li>
+              <li><strong>Monocular (V=1) + arbitrary calibrated stereo (V=2):</strong> Not locked to orthographic split-screen front+side AI videos sharing a synchronized vertical axis.</li>
+              <li><strong>Competitive or superior zero-shot accuracy:</strong> In head-to-head benchmarks across diverse unseen multi-limb rigs, zero-shot MoveDaRig <strong>beats 24-min-trained AnyMove by −25% on complex 32-bone winged articulation</strong> (<code>2.74 cm</code> vs. <code>3.65 cm</code>, <code>0%</code> mirror swaps), achieves higher silhouette accuracy on hard-surface bipeds (<code>RGB IoU 0.909</code> vs. <code>0.833</code>), and agrees within <code>2.5–6.0%</code> of character scale across unseen bipeds, quadrupeds, and multi-legged creatures.</li>
+              <li><strong>Production native stack:</strong> Zero-Python Rust+CUDA binary with FP64 manifold RTS smoothing, seamless <code>SO(3)</code> loop closure, and treadmill root-motion extraction built in.</li>
+            </ul>
+            <div class="font-semibold pt-1" style="color: var(--warning)">Where AnyMove Wins (Our Trade-Offs)</div>
+            <ul class="list-disc pl-4 space-y-1">
+              <li><strong>Per-asset specialization ceiling on tiny/cluttered extremities:</strong> When 30–45 min of per-rig training and neon <code>legpaint</code> are acceptable, an overfitted per-creature reader can slightly edge out zero-shot perception on heavily cluttered or thin distal parts (<code>+0.01–0.03</code> raw RGB IoU on thin claws/limbs prior to optional <code>7–10 s</code> LoRA adaptation).</li>
+              <li><strong>Zero foundation-corpus pretraining barrier:</strong> AnyMove needs no upfront <code>2.10 TB</code> multi-creature corpus or <code>36.5 h</code> foundation training; a single asset can be trained standalone on a 12–24 GiB GPU.</li>
+              <li><strong>Simple orthographic pinning:</strong> When an AI video strictly preserves orthographic split-screen alignment, shared-Y joint pinning avoids perspective focal/depth calibration altogether.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 9: CONCLUSION & FUTURE WORK (NEXT STEPS)                 -->
+    <!-- ================================================================ -->
+    <section id="sec-conclusion" class="space-y-5">
+      <div class="space-y-2">
+        <h2 class="text-lg font-bold tracking-tight">9. Conclusion &amp; Next Steps</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          <strong>MoveDaRig</strong> demonstrates that decoupling dense visual perception (<em>canonical NOCS, depth, and aleatoric uncertainty</em>) from skeletal kinematics (<em>analytical <code>so(3)</code> Levenberg-Marquardt, root-relative kinematic completion, morphology-agnostic safety barriers, and manifold RTS filtering</em>) enables accurate, zero-shot 3D motion transfer onto arbitrary unseen characters and creatures — using only a rest-pose rig, zero bone names, and <code>36.5 GPU-hours</code> of training on a single RTX 5090. A strict one-shot post-freeze blind evaluation across <code>352</code> previously untouched rigs (<code>5,632</code> poses/mode) confirms zero validation overfitting, matching validation perception (<code>0.9916</code> fg IoU, <code>0.0251</code> NOCS L1) and beating rest identity on <code>93.5%</code> of stereo and <code>91.5%</code> of monocular unseen rigs.
+        </p>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          <strong>From Iterative Research to Unified End-to-End Training:</strong> Because this first release was developed iteratively — attaching frozen-spatial temporal blocks after static pretraining, then adding high-resolution cascading, weight-space edits, the kinematic completion prior, and 1-step IFT coupling sequentially — each later stage operated under partial freezing constraints. A <strong>clean, single-model end-to-end training run</strong> uniting dual-backbone perception, joint-centric temporal reasoning, co-cropped cascading, and differentiable IFT kinematic coupling from the start is expected to deliver strictly higher accuracy and a simpler unified architecture.
+        </p>
+      </div>
+
+      <!-- Next Steps Grid -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1.5">
+          <div class="text-xs font-mono font-semibold" style="color: var(--chart-1)">Next Step 1 · Cascading</div>
+          <h3 class="text-sm font-bold">Adaptive Multi-ROI &amp; Temporal Bootstrapping Cascades</h3>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            Extend the current co-cropped render-and-refine cascade (<code>Cc=4</code> stereo / opt-in <code>Cc=3</code> mono) with uncertainty-guided multi-ROI crops targeting fine extremities (hands, claws, wings, tails) and <strong>monocular <code>t−1</code> posed-render bootstrapping</strong> — feeding the previously solved frame as a live posed reference view to tighten tracking across rapid articulation and self-occlusion without external reference poses.
+          </p>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1.5">
+          <div class="text-xs font-mono font-semibold" style="color: var(--chart-2)">Next Step 2 · Resolution Scaling</div>
+          <h3 class="text-sm font-bold">From 384 → 512 Toward 1024+ Native Resolution</h3>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            Upgrading native perception from <code>384×384</code> to <code>512×512 → 128×128</code> produced one of the largest accuracy leaps in the project (cutting validation stereo <code>J3D</code> from <code>0.0359 → 0.0257</code>, breaking sub-<code>20°</code> non-root rotation error, and reducing stereo video tracking error by ~20% on held-out sequences, <code>2.73 → 2.20 cm</code>). Scaling to <strong><code>1024×1024</code> or higher</strong> — via hierarchical windowed attention or tiled high-resolution tokens to avoid quadratic ViT cost — is a direct lever for resolving tiny digits, thin limbs, and wide-shot subjects.
+          </p>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1.5">
+          <div class="text-xs font-mono font-semibold" style="color: var(--chart-3)">Next Step 3 · Video-Driven Rigging</div>
+          <h3 class="text-sm font-bold">Skinning Weight &amp; Pivot Refinement from Motion Video</h3>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            Because dense canonical NOCS correspondences paired with video temporal consistency directly observe true surface deformation across real movement, differentiating LBS jointly with respect to <strong>per-vertex skinning weights <code>W</code></strong> (and subtle joint pivot offsets) alongside pose offers a compelling path to <strong>refine imperfect auto-rigged skinning directly from video</strong> — fixing joint volume collapse, candy-wrapper twists, and cross-limb or wing weight bleed.
+          </p>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-1.5">
+          <div class="text-xs font-mono font-semibold" style="color: var(--success)">Next Step 4 · Uncalibrated Mono, Long Horizon &amp; Real-Time</div>
+          <h3 class="text-sm font-bold">Additional High-Leverage Directions</h3>
+          <ul class="text-xs paper-prose text-[var(--muted-foreground)] list-disc pl-4 space-y-1">
+            <li><strong>Uncalibrated Monocular Camera &amp; Focal Estimation:</strong> Jointly regressing <code>log(f/W)</code> and approximate camera extrinsics (or pairing with a lightweight geometry front-end) to lift the calibrated <code>(K, E)</code> prerequisite on in-the-wild videos.</li>
+            <li><strong>Long-Horizon Joint-Centric Temporal Attention &amp; Block-Tridiagonal LM:</strong> Scaling temporal windows to <code>T = 32–64</code> on tracked joint tokens and coupling with joint-window temporal LM to bridge sustained multi-second occlusions and monocular axial twist.</li>
+            <li><strong>Sub-100 ms Real-Time &amp; Secondary Dynamics:</strong> FP8/CUDA-Graph optimization plus cross-frame canonical token caching toward interactive <code>15–30 fps</code> inference, alongside learned contact probabilities and non-rigid secondary-motion residuals (cloth, tails, soft tissue).</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- APPENDIX                                                         -->
+    <!-- ================================================================ -->
+    <section class="space-y-8 border-t-2 border-[var(--border)] pt-8">
+      <div class="space-y-1">
+        <div class="text-xs font-mono uppercase tracking-widest text-[var(--muted-foreground)]">Appendix</div>
+        <h2 class="text-xl font-bold tracking-tight">Core Geometric Foundations &amp; Optimization Trade-Offs</h2>
+      </div>
+
+      <!-- APPENDIX A: NOCS -->
+      <div id="app-nocs" class="space-y-4">
+        <h3 class="text-base font-bold tracking-tight">Appendix A — Normalized Object Coordinate Space (NOCS)</h3>
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div class="lg:col-span-6 space-y-2.5 text-sm paper-prose text-[var(--muted-foreground)]">
+            <p>
+              <strong>Principle.</strong> Every point <code>p₀ ∈ ℝ³</code> on a character's rest-pose surface mesh <code>M₀</code> is assigned a unique, continuous, UV-free 3D identifier inside a normalized canonical cube <code>[-1, 1]³</code>:
+            </p>
+            <div class="eq-box text-xs bg-[var(--card)] border border-[var(--border)] rounded-lg px-3.5 py-2.5 text-[var(--foreground)]">
+              X_nocs(p₀) = (p₀ − c₀) / s₀  ∈  [-1, 1]³
+            </div>
+            <p>
+              where <code>c₀</code> is the rest bounding-box center and <code>s₀</code> is the character's characteristic scale (half-extent / bounding radius). Intuitively, NOCS acts as a <strong>3D GPS painted permanently onto the skin of the character</strong>: when the character walks, jumps, or flaps its wings, each surface patch carries its exact rest coordinate <code>X_nocs(p₀)</code> with it to its new image location <code>(u, v)</code>.
+            </p>
+            <p>
+              <strong>Why NOCS enables rig-agnostic generalization.</strong> Direct joint-rotation regressors suffer from inconsistent bone-frame conventions, variable joint counts, and topology mismatch across assets. By predicting dense <code>X_nocs</code> maps instead:
+            </p>
+            <ul class="text-xs paper-prose list-disc pl-4 space-y-1">
+              <li><strong>Zero topology dependence:</strong> the neural network outputs a fixed 3-channel 3D coordinate field regardless of whether the target rig has 15 or 120 bones, wings, tails, or extra limbs.</li>
+              <li><strong>Scale &amp; UV invariance:</strong> works cleanly on characters of any physical size or texture layout, without requiring clean UV unwraps or semantic part labels.</li>
+              <li><strong>Direct LBS binding:</strong> any predicted rest coordinate <code>p̂₀ = c₀ + s₀ · X̂_nocs</code> maps immediately to the rig's exact rest surface and skinning weights <code>W(p̂₀)</code>, linking every observed pixel directly to the skeleton's forward kinematics.</li>
+            </ul>
+          </div>
+
+          <figure class="lg:col-span-6 fig-card bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 no-print">
+              <span class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Figure A1 — Canonical NOCS Correspondence Principle</span>
+              <button onclick="downloadSvg('figa1-svg', 'movedarig-figA1-nocs.svg')" class="text-xs font-mono px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition cursor-pointer">
+                ↓ Export SVG
+              </button>
+            </div>
+            <div class="w-full overflow-x-auto">
+              <svg id="figa1-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 270" class="w-full min-w-[440px] h-auto select-none">
+                <defs>
+                  <marker id="fa-arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                    <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-3)" />
+                  </marker>
+                  <linearGradient id="fa-nocs" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="var(--chart-1)" />
+                    <stop offset="50%" stop-color="var(--chart-3)" />
+                    <stop offset="100%" stop-color="var(--chart-4)" />
+                  </linearGradient>
+                </defs>
+
+                <!-- Left: Canonical Rest Cube -->
+                <rect x="10" y="14" width="230" height="242" rx="10" fill="var(--background)" stroke="var(--border)" />
+                <text x="125" y="36" text-anchor="middle" font-size="12" font-weight="700" fill="var(--foreground)">Canonical Rest Space [-1, 1]³</text>
+
+                <!-- Isometric cube wireframe -->
+                <polygon points="75,68 175,68 195,88 95,88" fill="none" stroke="var(--border)" stroke-dasharray="3 2" />
+                <rect x="75" y="68" width="100" height="106" fill="none" stroke="var(--border)" stroke-dasharray="3 2" />
+                <rect x="95" y="88" width="100" height="106" fill="none" stroke="var(--muted-foreground)" opacity="0.55" />
+                <line x1="75" y1="174" x2="95" y2="194" stroke="var(--border)" stroke-dasharray="3 2" />
+                <line x1="175" y1="174" x2="195" y2="194" stroke="var(--border)" stroke-dasharray="3 2" />
+
+                <!-- Axes -->
+                <line x1="95" y1="194" x2="132" y2="194" stroke="var(--error)" stroke-width="2" />
+                <text x="136" y="198" font-size="12" font-weight="700" fill="var(--error)">X</text>
+                <line x1="95" y1="194" x2="95" y2="158" stroke="var(--success)" stroke-width="2" />
+                <text x="82" y="160" font-size="12" font-weight="700" fill="var(--success)">Y</text>
+                <line x1="95" y1="194" x2="77" y2="176" stroke="var(--chart-1)" stroke-width="2" />
+                <text x="64" y="175" font-size="12" font-weight="700" fill="var(--chart-1)">Z</text>
+
+                <!-- Rest figure colored by NOCS -->
+                <circle cx="140" cy="106" r="8" fill="url(#fa-nocs)" />
+                <path d="M 140 114 L 140 148 M 140 122 L 108 122 M 140 122 L 172 122 M 140 148 L 122 180 M 140 148 L 158 180" stroke="url(#fa-nocs)" stroke-width="5" stroke-linecap="round" />
+                <!-- Highlighted surface point p0 -->
+                <circle cx="172" cy="122" r="5" fill="var(--chart-4)" stroke="var(--background)" stroke-width="1.5" />
+                <text x="125" y="220" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--chart-4)">p₀ = (+0.8, +0.2, 0.0)</text>
+                <text x="125" y="240" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Known skin weights W(p₀)</text>
+
+                <!-- Right: Posed Video Observation -->
+                <rect x="320" y="14" width="230" height="242" rx="10" fill="var(--background)" stroke="var(--border)" />
+                <text x="435" y="36" text-anchor="middle" font-size="12" font-weight="700" fill="var(--foreground)">Observed Posed Frame (u, v)</text>
+
+                <rect x="350" y="56" width="170" height="136" rx="8" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.4" />
+                <!-- Articulated pose carrying same NOCS colors -->
+                <circle cx="435" cy="90" r="8" fill="url(#fa-nocs)" />
+                <path d="M 435 98 L 430 134 M 434 106 L 402 120 M 434 106 L 468 82 M 430 134 L 406 168 M 430 134 L 458 164" stroke="url(#fa-nocs)" stroke-width="5" stroke-linecap="round" />
+                <circle cx="468" cy="82" r="5" fill="var(--chart-4)" stroke="var(--background)" stroke-width="1.5" />
+
+                <text x="435" y="220" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--chart-1)">Pixel (u, v) → X̂_nocs ≈ p₀</text>
+                <text x="435" y="240" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Same surface tag under motion</text>
+
+                <!-- Correspondence arc -->
+                <path d="M 180 118 C 250 74, 340 62, 460 80" stroke="var(--chart-3)" stroke-width="2" stroke-dasharray="5 3" fill="none" marker-end="url(#fa-arr)" />
+                <rect x="247" y="114" width="66" height="40" rx="6" fill="var(--card)" stroke="var(--chart-3)" />
+                <text x="280" y="131" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-3)">LBS</text>
+                <text x="280" y="147" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">FK(θ)</text>
+              </svg>
+            </div>
+          </figure>
+        </div>
+      </div>
+
+      <!-- APPENDIX B: PLÜCKER RAYS -->
+      <div id="app-plucker" class="space-y-4">
+        <h3 class="text-base font-bold tracking-tight">Appendix B — Plücker Ray Embeddings</h3>
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div class="lg:col-span-6 space-y-2.5 text-sm paper-prose text-[var(--muted-foreground)]">
+            <p>
+              <strong>Why pixel coordinates are not enough.</strong> A standard 2D positional encoding <code>(u, v)</code> tells a Transformer where a patch sits on the image grid, but says nothing about camera focal length, crop offset, or viewpoint relative to another camera. Under multi-view stereo or tight Pass-2 crops, two pixels with different <code>(u, v)</code> can observe the exact same 3D surface point.
+            </p>
+            <p>
+              <strong>6D Plücker representation.</strong> For every pixel center <code>(u, v)</code> in a camera with intrinsics <code>K</code>, world-to-camera rotation <code>R</code>, and camera optical center <code>o = −Rᵀt ∈ ℝ³</code>, we represent its 3D viewing ray as a 6-vector:
+            </p>
+            <div class="eq-box text-xs bg-[var(--card)] border border-[var(--border)] rounded-lg px-3.5 py-2.5 text-[var(--foreground)] space-y-1">
+              <div>d = normalize( Rᵀ · K⁻¹ · [u, v, 1]ᵀ )  ∈  S²   (unit ray direction)</div>
+              <div>m = o × d  ∈  ℝ³                                (ray moment)</div>
+              <div>Plücker(u, v) = (d, m)  ∈  ℝ⁶</div>
+            </div>
+            <ul class="text-xs paper-prose list-disc pl-4 space-y-1">
+              <li><strong>Exact shift invariance along the ray:</strong> replacing <code>o</code> by any point <code>o + λd</code> along the same line leaves <code>m = (o + λd) × d = o × d</code> unchanged — encoding the geometric 3D line uniquely with no singularity at the origin.</li>
+              <li><strong>Implicit epipolar geometry inside self-attention:</strong> two rays <code>(d₁, m₁)</code> and <code>(d₂, m₂)</code> from different views intersect in 3D space if and only if their bilinear reciprocal product vanishes: <code>d₁·m₂ + d₂·m₁ = 0</code>. Injecting Plücker rays lets cross-view self-attention triangulate 3D correspondences directly across arbitrary camera zooms, intrinsics, and Pass-2 tight crops.</li>
+            </ul>
+          </div>
+
+          <figure class="lg:col-span-6 fig-card bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 no-print">
+              <span class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Figure B1 — Plücker Ray Geometry &amp; Epipolar Intersection</span>
+              <button onclick="downloadSvg('figb1-svg', 'movedarig-figB1-plucker.svg')" class="text-xs font-mono px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition cursor-pointer">
+                ↓ Export SVG
+              </button>
+            </div>
+            <div class="w-full overflow-x-auto">
+              <svg id="figb1-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 270" class="w-full min-w-[440px] h-auto select-none">
+                <defs>
+                  <marker id="fb-arr-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                    <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-1)" />
+                  </marker>
+                  <marker id="fb-arr-3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                    <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-3)" />
+                  </marker>
+                  <marker id="fb-arr-m" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                    <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted-foreground)" />
+                  </marker>
+                </defs>
+
+                <rect x="10" y="10" width="540" height="250" rx="10" fill="var(--background)" stroke="var(--border)" />
+
+                <!-- World origin O -->
+                <circle cx="280" cy="212" r="4" fill="var(--muted-foreground)" />
+                <text x="280" y="232" text-anchor="middle" font-size="12" font-weight="700" fill="var(--muted-foreground)">World Origin (0,0,0)</text>
+
+                <!-- Camera 1 (left) -->
+                <circle cx="76" cy="186" r="5.5" fill="var(--chart-1)" />
+                <text x="76" y="210" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-1)">Cam 1 (o₁)</text>
+                <!-- Image plane 1 -->
+                <line x1="128" y1="124" x2="152" y2="192" stroke="var(--chart-1)" stroke-width="2.5" />
+                <text x="112" y="122" font-size="12" fill="var(--muted-foreground)">(u₁, v₁)</text>
+                <!-- Origin to o1 -->
+                <line x1="280" y1="212" x2="84" y2="187" stroke="var(--muted-foreground)" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#fb-arr-m)" />
+                <!-- Ray 1 -->
+                <line x1="76" y1="186" x2="294" y2="78" stroke="var(--chart-1)" stroke-width="2.2" marker-end="url(#fb-arr-1)" />
+                <circle cx="140" cy="154" r="3.5" fill="var(--foreground)" />
+                <text x="184" y="114" font-size="12" font-weight="700" fill="var(--chart-1)">(d₁, m₁ = o₁×d₁)</text>
+
+                <!-- Camera 2 (right) -->
+                <circle cx="484" cy="186" r="5.5" fill="var(--chart-3)" />
+                <text x="484" y="210" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-3)">Cam 2 (o₂)</text>
+                <!-- Image plane 2 -->
+                <line x1="432" y1="124" x2="408" y2="192" stroke="var(--chart-3)" stroke-width="2.5" />
+                <text x="424" y="122" font-size="12" fill="var(--muted-foreground)">(u₂, v₂)</text>
+                <!-- Origin to o2 -->
+                <line x1="280" y1="212" x2="476" y2="187" stroke="var(--muted-foreground)" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#fb-arr-m)" />
+                <!-- Ray 2 -->
+                <line x1="484" y1="186" x2="310" y2="79" stroke="var(--chart-3)" stroke-width="2.2" marker-end="url(#fb-arr-3)" />
+                <circle cx="420" cy="147" r="3.5" fill="var(--foreground)" />
+                <text x="380" y="114" font-size="12" font-weight="700" fill="var(--chart-3)">(d₂, m₂ = o₂×d₂)</text>
+
+                <!-- Intersection 3D surface point P -->
+                <circle cx="302" cy="74" r="7" fill="var(--success)" stroke="var(--background)" stroke-width="2" />
+                <text x="302" y="42" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">3D Surface Point P</text>
+                <text x="302" y="59" text-anchor="middle" font-size="12" font-family="monospace" fill="var(--foreground)">d₁·m₂ + d₂·m₁ = 0</text>
+
+                <!-- Formula badge -->
+                <rect x="148" y="238" width="264" height="16" rx="4" fill="var(--background)" />
+                <text x="280" y="250" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Invariant to crops, focal lengths &amp; ray-axis shifts</text>
+              </svg>
+            </div>
+          </figure>
+        </div>
+      </div>
+
+      <!-- APPENDIX C: LM VS ALTERNATIVES -->
+      <div id="app-lm" class="space-y-3">
+        <h3 class="text-base font-bold tracking-tight">Appendix C — Why Analytical Levenberg-Marquardt? (Concise Comparison)</h3>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          Recovering skeletal pose from dense NOCS correspondences is a <strong>compact non-linear least-squares problem</strong>: <code>3J + 3 ≈ 60–200</code> coupled continuous DoFs constrained by <code>1,000–2,000</code> 2D/3D surface residuals with a closed-form FK/LBS Jacobian. In this regime, damped Gauss-Newton on <code>so(3)</code> strongly outperforms generic optimizers:
+        </p>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto">
+          <table class="w-full text-xs text-left border-collapse min-w-[640px]">
+            <thead>
+              <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+                <th class="py-2 pr-3 font-medium">Optimizer</th>
+                <th class="py-2 px-3 font-medium">Convergence &amp; Curvature</th>
+                <th class="py-2 px-3 font-medium">Key Limitation in Our Regime</th>
+                <th class="py-2 pl-3 font-medium">Fit for MoveDaRig</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[var(--border)]">
+              <tr class="font-medium">
+                <td class="py-2.5 pr-3 font-semibold" style="color: var(--success)">Analytical LM on so(3)^J + 1-Step IFT (Ours)</td>
+                <td class="py-2.5 px-3">~16 iters · exact <code>JᵀWJ + λI</code> captures parent–child coupling &amp; IFT backprop</td>
+                <td class="py-2.5 px-3 text-[var(--muted-foreground)]">Local optimizer (mitigated by 9-yaw SVD init, P3 prior &amp; Pass-2 cascade)</td>
+                <td class="py-2.5 pl-3 font-semibold" style="color: var(--success)">Optimal core solver</td>
+              </tr>
+              <tr>
+                <td class="py-2.5 pr-3 font-medium">First-Order (Adam / SGD)</td>
+                <td class="py-2.5 px-3 text-[var(--muted-foreground)]">150–400 iters · diagonal scaling only</td>
+                <td class="py-2.5 px-3 text-[var(--muted-foreground)]">10–30× slower; poorly conditioned across torso vs. distal limbs</td>
+                <td class="py-2.5 pl-3 text-[var(--muted-foreground)]">Inferior on FK/LBS</td>
+              </tr>
+              <tr>
+                <td class="py-2.5 pr-3 font-medium">Quasi-Newton (L-BFGS)</td>
+                <td class="py-2.5 px-3 text-[var(--muted-foreground)]">40–100 iters · low-rank Hessian approximation</td>
+                <td class="py-2.5 px-3 text-[var(--muted-foreground)]">Ignores exact <code>JᵀWJ</code> structure; fragile under changing Huber IRLS weights &amp; <code>SO(3)</code> retractions</td>
+                <td class="py-2.5 pl-3 text-[var(--muted-foreground)]">Inferior on dense least-squares</td>
+              </tr>
+              <tr>
+                <td class="py-2.5 pr-3 font-medium">Pure Gauss-Newton (λ = 0)</td>
+                <td class="py-2.5 px-3 text-[var(--muted-foreground)]">Fast when fully observed</td>
+                <td class="py-2.5 px-3 text-[var(--muted-foreground)]">Diverges whenever a limb is occluded (singular <code>JᵀWJ</code>)</td>
+                <td class="py-2.5 pl-3 text-[var(--muted-foreground)]">Unstable (LM = safe GN)</td>
+              </tr>
+              <tr>
+                <td class="py-2.5 pr-3 font-medium">Geometric IK (FABRIK / CCD)</td>
+                <td class="py-2.5 px-3 text-[var(--muted-foreground)]">Very fast heuristic updates</td>
+                <td class="py-2.5 px-3 text-[var(--muted-foreground)]">Requires 3D joint targets; cannot handle dense LBS surface correspondences, 2D rays, or silhouettes</td>
+                <td class="py-2.5 pl-3 text-[var(--muted-foreground)]">Not applicable</td>
+              </tr>
+              <tr>
+                <td class="py-2.5 pr-3 font-medium">Amortized Neural IK</td>
+                <td class="py-2.5 px-3 text-[var(--muted-foreground)]">Single forward pass</td>
+                <td class="py-2.5 px-3 text-[var(--muted-foreground)]">Compromises zero-shot rig-agnostic generalization and exact reprojection accuracy</td>
+                <td class="py-2.5 pl-3 text-[var(--muted-foreground)]">Optional warm-start only</td>
+              </tr>
+              <tr>
+                <td class="py-2.5 pr-3 font-medium">Block-Tridiagonal Temporal LM</td>
+                <td class="py-2.5 px-3 text-[var(--muted-foreground)]">Joint <code>O(T·D³)</code> solve across all <code>T</code> frames</td>
+                <td class="py-2.5 px-3 text-[var(--muted-foreground)]">More complex linear solve than per-frame LM + RTS smoothing</td>
+                <td class="py-2.5 pl-3 text-[var(--muted-foreground)]">Natural future extension for long occlusions</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <footer class="pt-4 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+      <span>MoveDaRig — Built with DINOv3, V-JEPA 2.1 &amp; Native Rust+CUDA</span>
+      <span class="font-mono">44.6M core / 56.9M unified · 36.5 h on 1× RTX 5090 · 512 → 128 dense NOCS · Stereo &amp; Monocular</span>
+    </footer>
+  </article>
+
+  <script>
+    // Publication-grade light palette used ONLY when opened standalone outside a themed host
+    const STANDALONE_FALLBACK = {
+      '--background': '#f8fafc',
+      '--card': '#ffffff',
+      '--border': '#cbd5e1',
+      '--foreground': '#0f172a',
+      '--muted-foreground': '#475569',
+      '--primary': '#2563eb',
+      '--chart-1': '#2563eb',
+      '--chart-2': '#0891b2',
+      '--chart-3': '#7c3aed',
+      '--chart-4': '#d97706',
+      '--success': '#15803d',
+      '--warning': '#b45309',
+      '--error': '#dc2626',
+    };
+
+    // If the HTML is opened directly in a standalone browser (no host CSS tokens injected),
+    // populate the tokens dynamically so both the page and exported SVGs render crisply.
+    (function ensureStandaloneTokens() {
+      const cs = getComputedStyle(document.documentElement);
+      if (!cs.getPropertyValue('--foreground').trim()) {
+        for (const [k, v] of Object.entries(STANDALONE_FALLBACK)) {
+          document.documentElement.style.setProperty(k, v);
+        }
+      }
+    })();
+
+    // Resolve any CSS custom property to a concrete rgb()/hex color string that standalone SVG viewers always support.
+    function resolveColorToken(varName) {
+      const probe = document.createElement('span');
+      probe.style.display = 'none';
+      probe.style.color = `var(${varName})`;
+      document.body.appendChild(probe);
+      const raw = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+      const computed = raw ? getComputedStyle(probe).color : '';
+      probe.remove();
+      if (computed && computed !== 'rgba(0, 0, 0, 0)') return computed;
+      return STANDALONE_FALLBACK[varName] || '#0f172a';
+    }
+
+    function downloadSvg(svgId, filename) {
+      const orig = document.getElementById(svgId);
+      const clone = orig.cloneNode(true);
+
+      // Parse explicit dimensions from viewBox so standalone Chrome/Illustrator/Figma size the canvas cleanly
+      const vb = (orig.getAttribute('viewBox') || '0 0 1160 440').trim().split(/[\s,]+/);
+      const w = vb[2] || '1160';
+      const h = vb[3] || '440';
+      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      clone.setAttribute('width', w);
+      clone.setAttribute('height', h);
+      clone.removeAttribute('class');
+
+      // Resolve all design tokens to concrete colors (zero var(...) left in the exported file!)
+      const resolved = {};
+      for (const k of Object.keys(STANDALONE_FALLBACK)) {
+        resolved[k] = resolveColorToken(k);
+      }
+
+      // Add explicit font style and canvas background right after <defs>
+      const style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+      style.textContent = 'text { font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }';
+      clone.insertBefore(style, clone.firstChild);
+
+      const bgRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      bgRect.setAttribute('x', '0');
+      bgRect.setAttribute('y', '0');
+      bgRect.setAttribute('width', w);
+      bgRect.setAttribute('height', h);
+      bgRect.setAttribute('fill', resolved['--card']);
+      const defs = clone.querySelector('defs');
+      if (defs && defs.nextSibling) {
+        clone.insertBefore(bgRect, defs.nextSibling);
+      } else {
+        clone.insertBefore(bgRect, style.nextSibling);
+      }
+
+      let xml = new XMLSerializer().serializeToString(clone);
+      xml = xml.replace(/var\((--[a-z0-9-]+)\)/gi, (_, name) => resolved[name] || '#0f172a');
+      if (!xml.startsWith('<?xml')) {
+        xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + xml;
+      }
+
+      const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }
+  </script>
+</body>
+</html>

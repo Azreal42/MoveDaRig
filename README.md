@@ -1,0 +1,191 @@
+# MoveDaRig
+
+**Zero-shot rig-agnostic 3D skeletal motion recovery in pure Rust + CUDA.**
+
+[![Architecture & Technical Report](https://img.shields.io/badge/Architecture_Page-GitHub_Pages-2563eb?style=for-the-badge)](https://azreal42.github.io/MoveDaRig/)
+[![Model Weights](https://img.shields.io/badge/Weights-HuggingFace_safetensors-f59e0b?style=for-the-badge)](https://huggingface.co/Azreal42/MoveDaRig)
+[![Runtime](https://img.shields.io/badge/Runtime-100%25_Rust_%2B_CUDA-15803d?style=for-the-badge)](#build-from-source)
+
+**MoveDaRig** transfers calibrated **stereo (`V = 2`)** or **monocular (`V = 1`)** video motion onto **arbitrary rigged 3D characters** zero-shot — without per-asset training, fixed skeletal templates, bone-name heuristics, or Python at runtime.
+
+- **Interactive Technical Architecture & Benchmarks**: **[azreal42.github.io/MoveDaRig](https://azreal42.github.io/MoveDaRig/)**
+- **Pretrained Weights (`safetensors`)**: **[huggingface.co/Azreal42/MoveDaRig](https://huggingface.co/Azreal42/MoveDaRig)**
+
+---
+
+## Zero-Shot Demo Showcase
+
+All examples below are unseen characters recovered **zero-shot** by the single unified MoveDaRig model (`model_p4_mono.safetensors`) running this Rust + CUDA binary. Left: calibrated input views; right: recovered 3D skeletal animation rendered from an unseen 3/4 camera.
+
+*(Interactive inline video players are also embedded on the [Project & Architecture Page](https://azreal42.github.io/MoveDaRig/#sec-demos).)*
+
+### Studio PBR Characters (Stereo & Monocular)
+
+| Example | Mode | Rig | Showcase Video |
+| :--- | :--- | :--- | :--- |
+| **Quadruped Wolf Galloping** | Stereo (`V = 2`) | 47 joints (CC0) | [Watch MP4 (`wolf_run_stereo.mp4`)](https://azreal42.github.io/MoveDaRig/demos/wolf_run_stereo.mp4) |
+| **Biped Knight Walking & Sword Strike** | Stereo (`V = 2`) | 23 joints (CC0) | [Watch MP4 (`knight_walk_attack_stereo.mp4`)](https://azreal42.github.io/MoveDaRig/demos/knight_walk_attack_stereo.mp4) |
+| **Quadruped Horse Rearing** | **Monocular (`V = 1`, Side)** | 46 joints (CC0) | [Watch MP4 (`horse_rear_mono.mp4`)](https://azreal42.github.io/MoveDaRig/demos/horse_rear_mono.mp4) |
+
+https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/wolf_run_stereo.mp4
+
+https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/knight_walk_attack_stereo.mp4
+
+https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/horse_rear_mono.mp4
+
+### Exotic Creatures on AI-Generated Stereo Video (AnyMove Benchmark Assets)
+
+| Example | Mode | Rig | Showcase Video |
+| :--- | :--- | :--- | :--- |
+| **6-Limbed Centaur Rearing** | Stereo Cascade (`V = 2`) | 36 joints | [Watch MP4 (`centaur_rear_stereo.mp4`)](https://azreal42.github.io/MoveDaRig/demos/centaur_rear_stereo.mp4) |
+| **Armored Ogre Swinging** | Stereo Cascade (`V = 2`) | 22 joints | [Watch MP4 (`ogre_swing_stereo.mp4`)](https://azreal42.github.io/MoveDaRig/demos/ogre_swing_stereo.mp4) |
+| **Hard-Surface Mech Stomping** | Stereo Cascade (`V = 2`) | 18 joints | [Watch MP4 (`mech_stomp_stereo.mp4`)](https://azreal42.github.io/MoveDaRig/demos/mech_stomp_stereo.mp4) |
+
+https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/centaur_rear_stereo.mp4
+
+https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/ogre_swing_stereo.mp4
+
+https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/mech_stomp_stereo.mp4
+
+---
+
+## Architecture Highlights
+
+1. **Dual Vision Backbone**: Progressively fine-tuned **DINOv3 ViT-S/16** (`21.6M`, embedded in checkpoint) + permanently frozen **V-JEPA 2.1 ViT-B/16** (`86.4M`, intermediate blocks `{2, 5, 8}`) for motion disambiguation and occlusions.
+2. **Dense Canonical Surface Correspondence (NOCS)**: 6 alternating multi-view Transformer blocks (`d = 384`) + 2 factorized 1D-RoPE temporal layers + DPT/FPN residual decoder predicting dense `128 × 128` NOCS coordinates, relative depth, foreground mask, and heteroscedastic uncertainty.
+3. **Analytical Batched GPU `so(3)` LM Solver**: Recovers exact rigid-bone FK/LBS trajectories (`≤ 0.002 mm` bone-length drift) with Pass-2 dynamic crop-zoom, Stage-2 render-and-refine stereo cascade, and FP64 constant-velocity + `SO(3)` manifold RTS smoothing.
+4. **Monocular Completion Prior (`P1–P4`)**: 4-layer `RigAgnosticJointPrior` (`12.33M`) co-trained end-to-end via 1-step Implicit Function Theorem (IFT) gradients through the converged LM solver for occluded limbs and single-view depth ambiguity.
+
+### Blind One-Shot Test Results (352 Unseen Rigs, 5,632 Poses)
+
+Evaluated **once** on a sealed held-out split never touched during development or tuning:
+
+| Setup | Mean J3D (norm) | Median J3D | Non-root Rot | Beat-Identity | Fg IoU | PCK@5cm |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Stereo (`V = 2`)** | `0.0290` | `0.0222` | `20.88°` | `93.5%` | `0.9916` | `92.1%` |
+| **Monocular (`V = 1`, P1+P3+P4)** | `0.0793` | `0.0637` | `22.70°` | `91.5%` | `0.9915` | `71.7%` |
+| **Unseen Bipeds (23 rigs, Stereo / Mono)** | `0.0235 / 0.0733` | `0.0211 / 0.0619` | `18.30° / 19.72°` | `100% / 100%` | `0.991 / 0.991` | `96.2% / 75.4%` |
+
+---
+
+## Build From Source
+
+### Prerequisites
+
+- **Rust** `1.89+`
+- **NVIDIA CUDA Toolkit** `12.8` (or `12.x`, with `CUDA_PATH` set and `nvcc` available)
+- **LibTorch `2.8.0+cu128`** (C++ distribution from [pytorch.org](https://pytorch.org/get-started/locally/), pointed to by `LIBTORCH`)
+- **C++17 toolchain** (MSVC 2022 on Windows, GCC/Clang on Linux)
+
+### Compile
+
+```bash
+git clone https://github.com/Azreal42/MoveDaRig.git
+cd MoveDaRig
+
+# Point to LibTorch 2.8.0+cu128 and CUDA 12.x
+export LIBTORCH=/path/to/libtorch-2.8.0-cu128
+export CUDA_PATH=/usr/local/cuda
+# Optional: target a specific SM arch (default: 75 PTX, JIT-compatible from Turing through Blackwell)
+# export MOVEDARIG_CUDA_ARCH=89   # e.g. 86=RTX30xx, 89=RTX40xx, 90=H100, 120=RTX50xx
+
+cargo build --release
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:LIBTORCH = "C:\path\to\libtorch-2.8.0-cu128"
+$env:CUDA_PATH = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8"
+cargo build --release
+# Add LibTorch & CUDA DLLs to PATH when running the binary:
+$env:PATH = "$env:LIBTORCH\lib;$env:CUDA_PATH\bin;$env:PATH"
+```
+
+---
+
+## Quick Start
+
+### 1. Download Pretrained Weights
+
+Pure-Rust HTTPS downloader with streaming progress and SHA-256 verification (fetches `model_p4_mono.safetensors` + frozen `vjepa21_vitb16.safetensors` into `models/`):
+
+```bash
+./target/release/movedarig download
+```
+
+Options: `--dir <path>` (default `models`), `--include-base` (also fetch core stereo-only `model.safetensors`), `--force`.
+
+### 2. Run Stereo Inference (`V = 2`)
+
+```bash
+./target/release/movedarig infer \
+  --canonical path/to/canonical.json \
+  --manifest path/to/observations.json \
+  --output predictions.json \
+  --img-size 512 --out-size 128 --fps 24 --save-arrays
+```
+
+### 3. Run Monocular Inference (`V = 1`, P1 + P3 + P4)
+
+```bash
+./target/release/movedarig infer \
+  --canonical path/to/canonical.json \
+  --manifest path/to/observations.json \
+  --output predictions.json \
+  --monocular --monocular-view side \
+  --img-size 512 --out-size 128 --fps 24 --save-arrays
+```
+
+Useful optional flags:
+- `--seamless-loop`: automatically locate and blend a clean cyclic loop window.
+- `--extract-root-motion`: integrate grounded horizontal root travel from foot contacts.
+- `--no-cascade` / `--no-rts-smooth` / `--no-temporal`: ablation switches.
+- `--fp32`: disable BF16 tensor-core acceleration (BF16 is enabled by default on CUDA).
+
+---
+
+## Input & Output Format
+
+### Canonical Rig (`canonical.json` + `rig.npz`)
+
+- **`canonical.json`**:
+  - `rig`: `{ asset_id, joint_names, joint_nodes, node_parents }`
+  - `cameras`: `{ front, side }` each with `world_to_camera_cv` (`4×4` OpenCV convention), `intrinsics` (`3×3`), `resolution` (`[W, H]`)
+  - `arrays.path`: relative or absolute path to `rig.npz`
+  - `rgb.front.path`, `rgb.side.path`: two canonical rest-pose PNG/JPEG renders
+- **`rig.npz`**: NumPy archive containing `vertices [V, 3]`, `faces [F, 3]`, `rest_local [N, 4, 4]`, `inverse_bind [J, 4, 4]`, `skin_indices [V, K]`, `skin_weights [V, K]`.
+
+### Observation Manifest (`observations.json`)
+
+```json
+{
+  "frames": [
+    {
+      "id": "frame_0000",
+      "timestamp": 0.0,
+      "views": {
+        "front": { "image": "frames/front_0000.png", "camera": { "world_to_camera_cv": [...], "intrinsics": [...], "resolution": [512, 512] } },
+        "side":  { "image": "frames/side_0000.png",  "camera": { "world_to_camera_cv": [...], "intrinsics": [...], "resolution": [512, 512] } }
+      }
+    }
+  ]
+}
+```
+*(In `--monocular --monocular-view side` mode, only the selected view is required per frame.)*
+
+### Output (`predictions.json`)
+
+With `--save-arrays`, outputs summary metrics (`sil_iou_mean`, `max_bone_length_drift_mm`, `ms_per_frame`) plus flattened per-frame skeletal arrays:
+- `joint_rot_flat`: `[T, J, 3, 3]` local `SO(3)` joint rotations (`R_local = R_rest @ joint_rot`)
+- `global_rot_flat`: `[T, 3, 3]` root world rotation
+- `global_trans_flat`: `[T, 3]` metric world translation
+- `joints_3d_world_flat`: `[T, J, 3]` recovered 3D joint positions
+
+---
+
+## Attributions
+
+- **DINOv3 ViT-S/16** & **V-JEPA 2.1 ViT-B/16**: Meta AI (V-JEPA 2.1 released under the MIT License).
+- **Studio Demo Characters**: Wolf & Horse by [Quaternius](https://quaternius.com/) (CC0); Knight by [KayKit](https://kaylousberg.com/) (CC0).
+- **Exotic Creature Benchmark Demos**: Centaur, Ogre, and Mech assets & AI-generated stereo benchmark clips from [AnyMove](https://github.com/patch-gg/anymove).
