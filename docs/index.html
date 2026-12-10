@@ -47,6 +47,30 @@
   </style>
 </head>
 <body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <!-- Shared Site Navigation -->
+  <nav class="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--card)] backdrop-blur no-print" style="background-color: color-mix(in srgb, var(--card) 92%, transparent);">
+    <div class="max-w-5xl mx-auto px-4 sm:px-8 h-14 flex items-center justify-between gap-4">
+      <a href="index.html" class="font-bold tracking-tight text-sm sm:text-base flex items-center gap-2">
+        <span class="inline-block w-2.5 h-2.5 rounded-full bg-[var(--primary)]"></span>
+        <span>MoveDaRig</span>
+      </a>
+      <div class="flex items-center gap-2 text-xs font-semibold">
+        <a href="index.html" aria-current="page" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-white shadow-sm">
+          Technical Report
+        </a>
+        <a href="demos.html" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition">
+          Zero-Shot Demos
+        </a>
+        <a href="https://github.com/Azreal42/MoveDaRig" class="hidden sm:inline-flex px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition">
+          GitHub
+        </a>
+        <a href="https://huggingface.co/Azreal42/MoveDaRig" class="hidden sm:inline-flex px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition">
+          Weights
+        </a>
+      </div>
+    </div>
+  </nav>
+
   <article class="max-w-5xl mx-auto px-4 sm:px-8 py-8 space-y-12 min-w-0">
 
     <!-- ================================================================ -->
@@ -70,8 +94,8 @@
           <a href="https://huggingface.co/Azreal42/MoveDaRig" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">
             HuggingFace Weights (safetensors)
           </a>
-          <a href="#sec-demos" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--primary)] text-[var(--primary)] bg-[var(--card)] hover:opacity-90 transition">
-            Live Zero-Shot Demos ↓
+          <a href="demos.html" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--primary)] text-[var(--primary)] bg-[var(--card)] hover:opacity-90 transition">
+            Zero-Shot Video Demos →
           </a>
         </div>
       </div>
@@ -85,104 +109,22 @@
 
       <!-- Quick TOC -->
       <nav class="flex flex-wrap items-center justify-center gap-2 text-xs font-mono no-print">
-        <a href="#sec-demos" class="px-2.5 py-1 rounded-md border border-[var(--primary)] text-[var(--primary)] bg-[var(--card)] hover:opacity-90 transition">Demos</a>
+        <a href="demos.html" class="px-2.5 py-1 rounded-md border border-[var(--primary)] text-[var(--primary)] bg-[var(--card)] hover:opacity-90 transition">Demos ↗</a>
         <a href="#sec-overview" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">1. Overview</a>
         <a href="#sec-network" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">2. Correspondence Network</a>
         <a href="#sec-solver" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">3. Solver, Cascade &amp; Losses</a>
         <a href="#sec-mono-prior" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">4. Monocular Prior &amp; IFT</a>
         <a href="#sec-post-inference" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">5. Post-Inference &amp; RTS</a>
-        <a href="#sec-experiments" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">6. Experimental Setup &amp; Compute</a>
-        <a href="#sec-results" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">7. Zero-Shot Results</a>
-        <a href="#sec-comparison" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">8. Comparison</a>
-        <a href="#sec-conclusion" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">9. Conclusion &amp; Next Steps</a>
+        <a href="#sec-wsp" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">6. Weight-Space Programming</a>
+        <a href="#sec-experiments" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">7. Experimental Setup &amp; Compute</a>
+        <a href="#sec-results" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">8. Zero-Shot Results</a>
+        <a href="#sec-comparison" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">9. Comparison</a>
+        <a href="#sec-conclusion" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">10. Conclusion &amp; Next Steps</a>
         <a href="#app-nocs" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">App. A: NOCS</a>
         <a href="#app-plucker" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">App. B: Plücker Rays</a>
         <a href="#app-lm" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">App. C: LM vs. Alternatives</a>
       </nav>
     </header>
-
-    <!-- ================================================================ -->
-    <!-- ZERO-SHOT SHOWCASE VIDEOS (PURE RUST + CUDA INFERENCE)           -->
-    <!-- ================================================================ -->
-    <section id="sec-demos" class="space-y-4">
-      <div class="space-y-1.5">
-        <h2 class="text-lg font-bold tracking-tight">Zero-Shot Inference Showcase (Pure Rust + CUDA)</h2>
-        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
-          All three examples below are unseen CC0 characters driven <strong>zero-shot</strong> by the single unified MoveDaRig model (<code>model_p4_mono.safetensors</code>) running our native Rust + CUDA runtime — zero per-asset training, zero bone-name heuristics, and zero Python at inference time. Left: calibrated input views; right: recovered 3D skeletal animation rendered from an unseen 3/4 camera.
-        </p>
-      </div>
-
-      <div class="space-y-5">
-        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-sm font-semibold">1. Quadruped Wolf Galloping — Stereo (<code>V = 2</code>)</span>
-            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--primary)]">47 joints · Stereo Cascade + RTS</span>
-          </div>
-          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
-            <source src="demos/wolf_run_stereo.mp4" type="video/mp4" />
-          </video>
-        </div>
-
-        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-sm font-semibold">2. Biped Knight Walking &amp; Sword Strike — Stereo (<code>V = 2</code>)</span>
-            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--primary)]">23 joints · Stereo Cascade + RTS</span>
-          </div>
-          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
-            <source src="demos/knight_walk_attack_stereo.mp4" type="video/mp4" />
-          </video>
-        </div>
-
-        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-sm font-semibold">3. Quadruped Horse Rearing — Monocular (<code>V = 1</code>, Side View)</span>
-            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--chart-3)]">46 joints · Monocular P1 + P3 + P4 Prior</span>
-          </div>
-          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
-            <source src="demos/horse_rear_mono.mp4" type="video/mp4" />
-          </video>
-        </div>
-      </div>
-
-      <div class="pt-3 space-y-1.5">
-        <h3 class="text-sm font-bold tracking-tight text-[var(--foreground)]">Exotic Creatures on AI-Generated Stereo Video (AnyMove Benchmark Assets, Zero-Shot)</h3>
-        <p class="text-xs paper-prose text-[var(--muted-foreground)]">
-          Zero-shot transfer directly on AI-generated stereo videos from the AnyMove benchmark — no per-creature training, recovering clean 3D motion onto unpainted original meshes across 6-limbed, brute, and hard-surface mechanical topologies.
-        </p>
-      </div>
-
-      <div class="space-y-5">
-        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-sm font-semibold">4. 6-Limbed Centaur Rearing — Stereo Cascade (<code>V = 2</code>)</span>
-            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--primary)]">36 joints · Zero-Shot on AnyMove AI Video</span>
-          </div>
-          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
-            <source src="demos/centaur_rear_stereo.mp4" type="video/mp4" />
-          </video>
-        </div>
-
-        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-sm font-semibold">5. Armored Ogre Swinging — Stereo Cascade (<code>V = 2</code>)</span>
-            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--primary)]">22 joints · Zero-Shot on AnyMove AI Video</span>
-          </div>
-          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
-            <source src="demos/ogre_swing_stereo.mp4" type="video/mp4" />
-          </video>
-        </div>
-
-        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-sm font-semibold">6. Hard-Surface Mech Stomping — Stereo Cascade (<code>V = 2</code>)</span>
-            <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--primary)]">18 joints · Zero-Shot on AnyMove AI Video</span>
-          </div>
-          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
-            <source src="demos/mech_stomp_stereo.mp4" type="video/mp4" />
-          </video>
-        </div>
-      </div>
-    </section>
 
     <!-- ================================================================ -->
     <!-- SECTION 1 + FIGURE 1: HIGH-LEVEL END-TO-END OVERVIEW             -->
@@ -1232,6 +1174,11 @@
               <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">High-frequency solver pops &amp; single-frame occlusion snaps</td>
             </tr>
             <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Telephoto / Quasi-Ortho Guard</td>
+              <td class="py-2 px-3">Axial prior <code>sin²θ&lt;0.004</code>, L2 Z-anchor <code>f/W&gt;3.5</code></td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Optical-axis depth explosion &amp; root flips on narrow-FOV mono cameras</td>
+            </tr>
+            <tr>
               <td class="py-2 pr-3 font-sans font-medium">FP64 CV + Manifold SO(3) RTS</td>
               <td class="py-2 px-3">Info-form CV (<code>q_t=1.0/0.20</code>), 4-iter SO(3) (<code>q_r=1.0/0.30</code>)</td>
               <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Tracking jitter, blackout spikes, quaternion flips &amp; lag</td>
@@ -1242,11 +1189,187 @@
     </section>
 
     <!-- ================================================================ -->
-    <!-- SECTION 6: EXPERIMENTAL SETUP, DATASETS & COMPUTE BUDGET         -->
+    <!-- SECTION 6: WEIGHT-SPACE PROGRAMMING (WSP)                        -->
+    <!-- ================================================================ -->
+    <section id="sec-wsp" class="space-y-5">
+      <div class="space-y-2">
+        <h2 class="text-lg font-bold tracking-tight">6. Weight-Space Programming (WSP): Deterministic Circuit Editing</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          Instead of launching expensive retraining cycles or black-box LoRA searches whenever a systematic perception artifact appears at inference time, MoveDaRig incorporates <strong>Weight-Space Programming (WSP)</strong> — a strictly deterministic, zero-gradient mechanistic workflow that reads internal layer activations, isolates localized functional circuits, applies declarative JSON tensor edits (supported natively via <code>movedarig apply-wsp</code> / <code>--wsp-script</code>), and accepts or reverts each hypothesis against strict unseen validation guards.
+        </p>
+      </div>
+
+      <!-- FIGURE 6: WSP Loop & Discovered Circuits -->
+      <figure class="fig-card bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 no-print">
+          <span class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Figure 6 — Deterministic Weight-Space Programming (WSP) Loop &amp; Two Surgical Production Edits (0.00088% of Weights)</span>
+          <button onclick="downloadSvg('fig6-svg', 'movedarig-fig6-wsp.svg')" class="text-xs font-mono px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition cursor-pointer">
+            ↓ Export SVG
+          </button>
+        </div>
+
+        <div class="w-full overflow-x-auto">
+          <svg id="fig6-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 320" class="w-full min-w-[840px] h-auto select-none">
+            <defs>
+              <marker id="f6-arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--muted-foreground)" />
+              </marker>
+              <marker id="f6-arr-1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--chart-1)" />
+              </marker>
+              <marker id="f6-arr-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--success)" />
+              </marker>
+            </defs>
+
+            <!-- Top Row: 4-Stage Deterministic WSP Loop -->
+            <rect x="12" y="14" width="1136" height="122" rx="12" fill="var(--background)" stroke="var(--border)" stroke-width="1.2" />
+            <text x="28" y="36" font-size="12" font-weight="700" fill="var(--muted-foreground)">(a) DETERMINISTIC MECHANISTIC WSP LOOP (ZERO GRADIENTS · ZERO BLACK-BOX SEARCH)</text>
+
+            <rect x="28" y="50" width="230" height="72" rx="9" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.6" />
+            <text x="143" y="72" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">1. Read Circuits</text>
+            <text x="143" y="91" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Hook activations, channel logits,</text>
+            <text x="143" y="108" text-anchor="middle" font-size="12" fill="var(--chart-1)">attention entropy &amp; weight diffs</text>
+
+            <rect x="296" y="50" width="230" height="72" rx="9" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.6" />
+            <text x="411" y="72" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">2. Hypothesize Slice</text>
+            <text x="411" y="91" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Isolate minimal causal tensor slice</text>
+            <text x="411" y="108" text-anchor="middle" font-size="12" fill="var(--chart-3)">(1 – 384 scalar weights)</text>
+
+            <rect x="564" y="50" width="246" height="72" rx="9" fill="var(--card)" stroke="var(--chart-4)" stroke-width="1.6" />
+            <text x="687" y="72" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">3. Declarative JSON Edit</text>
+            <text x="687" y="91" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">Scale / zero / shift exact slices</text>
+            <text x="687" y="108" text-anchor="middle" font-size="12" fill="var(--chart-4)">Bit-exact SHA-256 recipe (Rust CLI)</text>
+
+            <rect x="848" y="50" width="284" height="72" rx="9" fill="var(--card)" stroke="var(--success)" stroke-width="1.6" />
+            <text x="990" y="72" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground)">4. Guard-Rail Audit</text>
+            <text x="990" y="91" text-anchor="middle" font-size="12" fill="var(--success)">KEEP if Dev ↑ AND Guards hold (2/18)</text>
+            <text x="990" y="108" text-anchor="middle" font-size="12" fill="var(--error)">REVERT on any guard regression (16/18)</text>
+
+            <path d="M 258 86 L 296 86" stroke="var(--chart-1)" stroke-width="1.8" fill="none" marker-end="url(#f6-arr-1)" />
+            <path d="M 526 86 L 564 86" stroke="var(--muted-foreground)" stroke-width="1.8" fill="none" marker-end="url(#f6-arr)" />
+            <path d="M 810 86 L 848 86" stroke="var(--success)" stroke-width="1.8" fill="none" marker-end="url(#f6-arr-ok)" />
+
+            <!-- Bottom Row: Discovered Production Circuits -->
+            <rect x="12" y="152" width="1136" height="156" rx="12" fill="var(--background)" stroke="var(--border)" stroke-width="1.2" />
+            <text x="28" y="174" font-size="12" font-weight="700" fill="var(--muted-foreground)">(b) VERIFIED SURGICAL EDITS KEPT IN PRODUCTION (391 / 44,556,943 PARAMS = 0.00088%) &amp; CASCADE DISCOVERY</text>
+
+            <!-- Edit 1 -->
+            <rect x="28" y="190" width="350" height="104" rx="9" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.6" />
+            <text x="42" y="211" font-size="12.5" font-weight="700" fill="var(--chart-2)">Edit 1 · Temporal Gate BG Suppressor</text>
+            <text x="42" y="231" font-size="11" font-family="monospace" fill="var(--foreground)">temporal_blocks.gate × 1.20 (384p)</text>
+            <text x="42" y="250" font-size="11" fill="var(--muted-foreground)">Hook read: subtracts −12.91 FG logits on static</text>
+            <text x="42" y="266" font-size="11" fill="var(--muted-foreground)">backgrounds; moving FG untouched (−0.54).</text>
+            <text x="42" y="284" font-size="11" font-weight="600" fill="var(--success)">Pass-2 zoom 1.00× → 1.18× · 0 static Val drift</text>
+
+            <!-- Edit 2 -->
+            <rect x="404" y="190" width="350" height="104" rx="9" fill="var(--card)" stroke="var(--success)" stroke-width="1.6" />
+            <text x="418" y="211" font-size="12.5" font-weight="700" fill="var(--success)">Edit 2 · Monosemantic Halo-FP Neuron</text>
+            <text x="418" y="231" font-size="11" font-family="monospace" fill="var(--foreground)">out_head.2[fg, ch19] ← 0.0 (7p)</text>
+            <text x="418" y="250" font-size="11" fill="var(--muted-foreground)">Pure FG-halo bug neuron (w = 0 on NOCS/depth,</text>
+            <text x="418" y="266" font-size="11" fill="var(--muted-foreground)">negative on true FG, #1 low-contrast FP driver).</text>
+            <text x="418" y="284" font-size="11" font-weight="600" fill="var(--success)">Silences halos · Val J3D 0.03081 → 0.03058</text>
+
+            <!-- Discovery 3: Cascade -->
+            <rect x="780" y="190" width="352" height="104" rx="9" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.6" />
+            <text x="794" y="211" font-size="12.5" font-weight="700" fill="var(--chart-3)">Cascade Synthesis · X_attn vs. DPT</text>
+            <text x="794" y="231" font-size="11" font-family="monospace" fill="var(--foreground)">nocs_delta ← 0 + temp ×1.127 (391p)</text>
+            <text x="794" y="250" font-size="11" fill="var(--muted-foreground)">Proved raw X_attn cuts hand L1 −30%..−35%</text>
+            <text x="794" y="266" font-size="11" fill="var(--muted-foreground)">zero-shot; untrained DPT delta drifted OOD.</text>
+            <text x="794" y="284" font-size="11" font-weight="600" fill="var(--chart-3)">−17.9% arm / −18.9% hand → Cc=4 training</text>
+          </svg>
+        </div>
+
+        <figcaption class="text-xs paper-prose text-[var(--muted-foreground)] border-t border-[var(--border)] pt-2.5">
+          <strong>Figure 6 — Weight-Space Programming (WSP).</strong> By decomposing internal activations and output channels before editing a single parameter, MoveDaRig recovers major zero-shot improvements with <code>391</code> modified scalars (<code>0.00088%</code> of weights) and zero GPU training, while rigorously reverting 16 of 18 candidate edits that failed unseen guard rails.
+        </figcaption>
+      </figure>
+
+      <!-- Two Detailed WSP Cards -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">6.1 Production Calibration (<code>391</code> Params · 0 min Training)</h3>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            After high-resolution <code>512→128</code> cascade fine-tuning, two subtle failure modes remained on low-contrast real/AI video: static-background false-positive halos inflated Pass-1 bounding boxes (starving Pass-2 dynamic crop-zoom), while the frozen temporal blocks from mid-res pretraining were under-scaled relative to drifted spatial tokens.
+          </p>
+          <ul class="text-xs paper-prose text-[var(--muted-foreground)] list-disc pl-4 space-y-1">
+            <li><strong>Composing just two circuit edits</strong> — scaling <code>temporal_blocks.gate</code> by <code>1.20×</code> (<code>384</code> params) and zeroing the single monosemantic halo-FP neuron <code>out_head.2</code> channel 19 (<code>7</code> params) — cut 3D tracking error by <strong><code>−12.0%</code> to <code>−16.8%</code></strong> across multi-limb AI-video sequences (silhouette IoU <code>+0.036</code> to <code>+0.075</code>, distal hand error <code>−9.8%</code>, Pass-2 zoom unlocked <code>1.00× → 1.18×</code>).</li>
+            <li><strong>Strict OOS &amp; guard verification:</strong> All 6 editing cycles respected strict split isolation (zero reads of <code>protected_test</code> or held-out test splits); unseen validation stereo <code>J3D</code> <em>strictly improved</em> (<code>0.03081 → 0.03058</code>, <code>fg IoU 0.9906</code>) with zero regression on stereo or monocular controls.</li>
+          </ul>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+          <h3 class="text-sm font-bold">6.2 Zero-Retraining Pose Cascade Discovery</h3>
+          <p class="text-xs paper-prose text-[var(--muted-foreground)]">
+            WSP also served as a diagnostic microscope when designing the Stage-2 render-and-refine pose cascade. Feeding co-cropped posed meshes into an unmodified correspondence network initially <em>degraded</em> 3D pose accuracy (<code>7.92 → 9.03 cm</code>) — even under an oracle ground-truth mesh.
+          </p>
+          <ul class="text-xs paper-prose text-[var(--muted-foreground)] list-disc pl-4 space-y-1">
+            <li><strong>Circuit diagnosis:</strong> Separating the raw cross-attention prior <code>X_attn</code> from the DPT residual <code>nocs_delta</code> revealed that <code>X_attn</code> already improved arm L1 by <code>−17%</code> to <code>−20%</code> and hand L1 by <code>−30%</code> to <code>−35%</code> zero-shot, whereas the DPT head (trained only on unposed canonicals) injected off-manifold bias.</li>
+            <li><strong>391-param Stage-2 edit → Training recipe:</strong> Silencing the 3 NOCS residual channels (<code>390</code> params) and sharpening <code>corr_log_temp</code> (<code>1</code> param) in Stage 2 immediately delivered <strong><code>−17.9%</code> arm / <code>−18.9%</code> hand / <code>−49.0%</code> depth error</strong> zero-shot — proving the cascade mechanism before committing a single GPU hour to co-cropped <code>Cc=4</code> fine-tuning.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- TABLE 3: WSP Audit (Kept vs Reverted Hypotheses) -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2">
+        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 3 — Deterministic Weight-Space Programming Audit (2 Kept Production Edits vs. Reverted Hypotheses)</div>
+        <table class="w-full text-xs text-left border-collapse min-w-[680px]">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+              <th class="py-2 pr-3 font-medium">Circuit / Hypothesis</th>
+              <th class="py-2 px-3 font-medium">Edited Slice (Params)</th>
+              <th class="py-2 px-3 font-medium">Measured Mechanism &amp; Guard Outcome</th>
+              <th class="py-2 pl-3 font-medium">Verdict</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--border)]">
+            <tr class="font-medium">
+              <td class="py-2 pr-3 font-semibold" style="color: var(--success)">E1 · Temporal Gate Suppressor</td>
+              <td class="py-2 px-3 font-mono"><code>temporal_blocks.gate ×1.20</code> (384p)</td>
+              <td class="py-2 px-3 text-[var(--muted-foreground)]">Amplifies static-BG suppression (<code>−12.91</code> logits), unlocks Pass-2 zoom, bit-exact on static validation</td>
+              <td class="py-2 pl-3 font-mono font-semibold" style="color: var(--success)">KEPT</td>
+            </tr>
+            <tr class="font-medium">
+              <td class="py-2 pr-3 font-semibold" style="color: var(--success)">E2 · Halo-FP Neuron Silencing</td>
+              <td class="py-2 px-3 font-mono"><code>out_head.2[fg, ch19] ← 0</code> (7p)</td>
+              <td class="py-2 px-3 text-[var(--muted-foreground)]">Removes monosemantic low-contrast halo FPs; strictly improves Val Stereo J3D (<code>0.03081 → 0.03058</code>)</td>
+              <td class="py-2 pl-3 font-mono font-semibold" style="color: var(--success)">KEPT</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3">Secondary Halo Channel (<code>ch7</code>)</td>
+              <td class="py-2 px-3 font-mono"><code>out_head.2[fg, ch7] ← 0</code> (+7p)</td>
+              <td class="py-2 px-3 text-[var(--muted-foreground)]">4.4× higher Val TP mass than <code>ch19</code>; pushed unseen mono <code>fg IoU</code> below <code>0.990</code> guard</td>
+              <td class="py-2 pl-3 font-mono" style="color: var(--error)">REVERTED</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3">Monocular <code>z_rel</code> Depth Bias Shift</td>
+              <td class="py-2 px-3 font-mono"><code>hi_refine.conv2[z]</code> (1–65p)</td>
+              <td class="py-2 px-3 text-[var(--muted-foreground)]">Helped one camera distance but broke unseen Val <code>z_l1</code> by <code>+149%..+365%</code> — proved solver-side P1 fix was required instead</td>
+              <td class="py-2 pl-3 font-mono" style="color: var(--error)">REVERTED</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3">Unclamping <code>log_sigma_nocs</code> Floor</td>
+              <td class="py-2 px-3 font-mono"><code>log_sigma</code> bias (+1p)</td>
+              <td class="py-2 px-3 text-[var(--muted-foreground)]">Let hyper-confident torso pixels starve distal limbs (hand error <code>+4.95 cm</code>) — proved <code>−2.5</code> clamp protects extremities</td>
+              <td class="py-2 pl-3 font-mono" style="color: var(--error)">REVERTED</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3"><code>vjepa_post</code> &amp; Matcher Q/K Boost</td>
+              <td class="py-2 px-3 font-mono"><code>vjepa_post.gate</code> (384p) / QK (74k)</td>
+              <td class="py-2 px-3 text-[var(--muted-foreground)]">Helped stylized dev sequences marginally but regressed general PBR stereo guard and validation J3D</td>
+              <td class="py-2 pl-3 font-mono" style="color: var(--error)">REVERTED</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 7: EXPERIMENTAL SETUP, DATASETS & COMPUTE BUDGET         -->
     <!-- ================================================================ -->
     <section id="sec-experiments" class="space-y-5">
       <div class="space-y-2">
-        <h2 class="text-lg font-bold tracking-tight">6. Experimental Conditions, Datasets &amp; Compute Budget</h2>
+        <h2 class="text-lg font-bold tracking-tight">7. Experimental Conditions, Datasets &amp; Compute Budget</h2>
         <p class="text-sm paper-prose text-[var(--muted-foreground)]">
           The entire MoveDaRig stack — corpus preprocessing, multi-stage training, weight-space programming, monocular kinematic prior, IFT coupling, and zero-Python native inference — was developed and trained end-to-end on a <strong>single consumer workstation</strong> with one NVIDIA RTX 5090 GPU, demonstrating that rig-agnostic 3D motion transfer does not require datacenter clusters.
         </p>
@@ -1275,9 +1398,9 @@
         </div>
       </div>
 
-      <!-- TABLE 3: Datasets & Preprocessing -->
+      <!-- TABLE 4: Datasets & Preprocessing -->
       <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2.5">
-        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 3 — Training Corpus Composition, Split Separation &amp; Preprocessing Pipeline</div>
+        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 4 — Training Corpus Composition, Split Separation &amp; Preprocessing Pipeline</div>
         <table class="w-full text-xs text-left border-collapse min-w-[660px]">
           <thead>
             <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
@@ -1349,9 +1472,9 @@
         </p>
       </div>
 
-      <!-- TABLE 4: Complete Preprocessing & Training Compute Budget -->
+      <!-- TABLE 5: Complete Preprocessing & Training Compute Budget -->
       <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2">
-        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 4 — End-to-End Preprocessing &amp; Training Compute Schedule (1× RTX 5090, 32 GiB)</div>
+        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 5 — End-to-End Preprocessing &amp; Training Compute Schedule (1× RTX 5090, 32 GiB)</div>
         <table class="w-full text-xs text-left border-collapse min-w-[680px]">
           <thead>
             <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
@@ -1446,20 +1569,20 @@
     </section>
 
     <!-- ================================================================ -->
-    <!-- SECTION 7: ZERO-SHOT RESULTS SUMMARY                             -->
+    <!-- SECTION 8: ZERO-SHOT RESULTS SUMMARY                             -->
     <!-- ================================================================ -->
     <section id="sec-results" class="space-y-5">
       <div class="space-y-1.5">
-        <h2 class="text-lg font-bold tracking-tight">7. Zero-Shot Performance Summary (Stereo &amp; Monocular)</h2>
+        <h2 class="text-lg font-bold tracking-tight">8. Zero-Shot Performance Summary (Stereo &amp; Monocular)</h2>
         <p class="text-sm paper-prose text-[var(--muted-foreground)]">
           All evaluations below are strictly <strong>zero-shot</strong> on unseen skeletal topologies never observed during training (zero joint names, zero per-asset fine-tuning). Our headline <strong>352-rig sealed blind test</strong> (<code>protected_test</code>, <code>5,632</code> poses per mode) was held completely untouched throughout development and evaluated <strong>strictly once after freezing the v1 model</strong> — confirming zero overfitting of architecture, hyperparameters, WSP edits, or solver settings.
         </p>
       </div>
 
-      <!-- TABLE 5: Unified Unseen Multi-Topology Benchmarks (Sealed Blind Test + Validation) -->
+      <!-- TABLE 6: Unified Unseen Multi-Topology Benchmarks (Sealed Blind Test + Validation) -->
       <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 5 — Unseen Multi-Topology Zero-Shot Benchmarks (352-Rig Sealed Blind Test &amp; 155-Rig Validation)</div>
+          <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 6 — Unseen Multi-Topology Zero-Shot Benchmarks (352-Rig Sealed Blind Test &amp; 155-Rig Validation)</div>
           <span class="text-[11px] font-mono px-2 py-0.5 rounded border border-[var(--border)]" style="color: var(--success)">Blind Split Evaluated Strictly Once · Zero Overfit</span>
         </div>
         <table class="w-full text-xs text-left border-collapse min-w-[700px]">
@@ -1603,9 +1726,9 @@
         </p>
       </div>
 
-      <!-- TABLE 6: Monocular P1 -> P4 Ablation -->
+      <!-- TABLE 7: Monocular P1 -> P4 Ablation -->
       <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2">
-        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 6 — Monocular Ablation Progression (P1 → P4) &amp; Stereo Parity on Held-Out Articulated Sequences</div>
+        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 7 — Monocular Ablation Progression (P1 → P4) &amp; Stereo Parity on Held-Out Articulated Sequences</div>
         <table class="w-full text-xs text-left border-collapse min-w-[680px]">
           <thead>
             <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
@@ -1670,19 +1793,19 @@
     </section>
 
     <!-- ================================================================ -->
-    <!-- SECTION 8: POSITIONING VS. MOCAPANYTHING V2 & ANYMOVE            -->
+    <!-- SECTION 9: POSITIONING VS. MOCAPANYTHING V2 & ANYMOVE            -->
     <!-- ================================================================ -->
     <section id="sec-comparison" class="space-y-5">
       <div class="space-y-2">
-        <h2 class="text-lg font-bold tracking-tight">8. Positioning vs. Related Systems (MoCapAnything V2 &amp; AnyMove)</h2>
+        <h2 class="text-lg font-bold tracking-tight">9. Positioning vs. Related Systems (MoCapAnything V2 &amp; AnyMove)</h2>
         <p class="text-sm paper-prose text-[var(--muted-foreground)]">
           MoveDaRig sits at the intersection of <strong>universal monocular skeleton mocap</strong> (exemplified by <strong>MoCapAnything V1/V2</strong>, Gong et al., <code>arXiv:2512.10881</code> / <code>2604.28130v4</code>) and <strong>multi-view AI-video creature retargeting</strong> (exemplified by <strong>AnyMove</strong>, <code>patch-gg/anymove</code>). The table and breakdown below summarize the key architectural differences, verified strengths, and honest trade-offs against each approach.
         </p>
       </div>
 
-      <!-- TABLE 7: Side-by-Side Comparison -->
+      <!-- TABLE 8: Side-by-Side Comparison -->
       <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2">
-        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 7 — Architectural &amp; Operational Comparison: MoveDaRig vs. MoCapAnything V2 vs. AnyMove</div>
+        <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 8 — Architectural &amp; Operational Comparison: MoveDaRig vs. MoCapAnything V2 vs. AnyMove</div>
         <table class="w-full text-xs text-left border-collapse min-w-[700px]">
           <thead>
             <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
@@ -1743,7 +1866,7 @@
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <!-- Card 1: vs MoCapAnything V2 -->
         <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
-          <h3 class="text-sm font-bold">8.1 MoveDaRig vs. MoCapAnything V2</h3>
+          <h3 class="text-sm font-bold">9.1 MoveDaRig vs. MoCapAnything V2</h3>
           <div class="space-y-1.5 text-xs paper-prose text-[var(--muted-foreground)]">
             <div class="font-semibold" style="color: var(--success)">Where MoveDaRig Wins</div>
             <ul class="list-disc pl-4 space-y-1">
@@ -1763,7 +1886,7 @@
 
         <!-- Card 2: vs AnyMove -->
         <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2.5">
-          <h3 class="text-sm font-bold">8.2 MoveDaRig vs. AnyMove (<code>patch-gg/anymove</code>)</h3>
+          <h3 class="text-sm font-bold">9.2 MoveDaRig vs. AnyMove (<code>patch-gg/anymove</code>)</h3>
           <div class="space-y-1.5 text-xs paper-prose text-[var(--muted-foreground)]">
             <div class="font-semibold" style="color: var(--success)">Where MoveDaRig Wins</div>
             <ul class="list-disc pl-4 space-y-1">
@@ -1785,11 +1908,11 @@
     </section>
 
     <!-- ================================================================ -->
-    <!-- SECTION 9: CONCLUSION & FUTURE WORK (NEXT STEPS)                 -->
+    <!-- SECTION 10: CONCLUSION & FUTURE WORK (NEXT STEPS)                -->
     <!-- ================================================================ -->
     <section id="sec-conclusion" class="space-y-5">
       <div class="space-y-2">
-        <h2 class="text-lg font-bold tracking-tight">9. Conclusion &amp; Next Steps</h2>
+        <h2 class="text-lg font-bold tracking-tight">10. Conclusion &amp; Next Steps</h2>
         <p class="text-sm paper-prose text-[var(--muted-foreground)]">
           <strong>MoveDaRig</strong> demonstrates that decoupling dense visual perception (<em>canonical NOCS, depth, and aleatoric uncertainty</em>) from skeletal kinematics (<em>analytical <code>so(3)</code> Levenberg-Marquardt, root-relative kinematic completion, morphology-agnostic safety barriers, and manifold RTS filtering</em>) enables accurate, zero-shot 3D motion transfer onto arbitrary unseen characters and creatures — using only a rest-pose rig, zero bone names, and <code>36.5 GPU-hours</code> of training on a single RTX 5090. A strict one-shot post-freeze blind evaluation across <code>352</code> previously untouched rigs (<code>5,632</code> poses/mode) confirms zero validation overfitting, matching validation perception (<code>0.9916</code> fg IoU, <code>0.0251</code> NOCS L1) and beating rest identity on <code>93.5%</code> of stereo and <code>91.5%</code> of monocular unseen rigs.
         </p>

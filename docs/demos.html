@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MoveDaRig — Zero-Shot Video Demos</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --background: #f8fafc;
+      --card: #ffffff;
+      --border: #cbd5e1;
+      --foreground: #0f172a;
+      --muted-foreground: #475569;
+      --primary: #2563eb;
+      --chart-1: #2563eb;
+      --chart-2: #0891b2;
+      --chart-3: #7c3aed;
+      --chart-4: #d97706;
+      --success: #15803d;
+      --warning: #b45309;
+      --error: #dc2626;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #0b1120;
+        --card: #111827;
+        --border: #1e293b;
+        --foreground: #f1f5f9;
+        --muted-foreground: #94a3b8;
+        --primary: #60a5fa;
+        --chart-1: #60a5fa;
+        --chart-2: #22d3ee;
+        --chart-3: #a78bfa;
+        --chart-4: #fbbf24;
+        --success: #4ade80;
+        --warning: #fbbf24;
+        --error: #f87171;
+      }
+    }
+    .paper-prose { line-height: 1.68; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <!-- Shared Site Navigation -->
+  <nav class="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--card)] backdrop-blur" style="background-color: color-mix(in srgb, var(--card) 92%, transparent);">
+    <div class="max-w-5xl mx-auto px-4 sm:px-8 h-14 flex items-center justify-between gap-4">
+      <a href="index.html" class="font-bold tracking-tight text-sm sm:text-base flex items-center gap-2">
+        <span class="inline-block w-2.5 h-2.5 rounded-full bg-[var(--primary)]"></span>
+        <span>MoveDaRig</span>
+      </a>
+      <div class="flex items-center gap-2 text-xs font-semibold">
+        <a href="index.html" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition">
+          Technical Report
+        </a>
+        <a href="demos.html" aria-current="page" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-white shadow-sm">
+          Zero-Shot Demos
+        </a>
+        <a href="https://github.com/Azreal42/MoveDaRig" class="hidden sm:inline-flex px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition">
+          GitHub
+        </a>
+        <a href="https://huggingface.co/Azreal42/MoveDaRig" class="hidden sm:inline-flex px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:border-[var(--primary)] transition">
+          Weights
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="max-w-5xl mx-auto px-4 sm:px-8 py-8 space-y-10 min-w-0">
+    <!-- Header -->
+    <header class="space-y-4 text-center border-b border-[var(--border)] pb-8">
+      <div class="text-xs font-mono uppercase tracking-widest text-[var(--muted-foreground)]">
+        Pure Rust + CUDA Inference Showcase
+      </div>
+      <h1 class="text-2xl sm:text-3xl font-bold tracking-tight leading-snug">
+        MoveDaRig Zero-Shot Video Demos
+      </h1>
+      <p class="text-sm paper-prose text-[var(--muted-foreground)] max-w-3xl mx-auto">
+        Every character below is an <strong>unseen 3D rig</strong> driven zero-shot by the single unified MoveDaRig model (<code>model_p4_mono.safetensors</code>) running our standalone Rust + CUDA binary — zero per-asset training, zero bone-name heuristics, and zero Python at inference time. Left: calibrated input video views; right: recovered <code>SO(3)</code> skeletal animation rendered from an unseen 3/4 studio camera.
+      </p>
+      <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+        <a href="index.html" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--primary)] text-[var(--primary)] bg-[var(--card)] hover:opacity-90 transition">
+          ← Read Technical Architecture &amp; Benchmarks
+        </a>
+        <a href="https://github.com/Azreal42/MoveDaRig" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--foreground)] text-[var(--background)] hover:opacity-90 transition">
+          GitHub (Rust + CUDA Source)
+        </a>
+        <a href="https://huggingface.co/Azreal42/MoveDaRig" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] transition">
+          HuggingFace Weights
+        </a>
+      </div>
+    </header>
+
+    <!-- Section 1: Studio PBR Characters -->
+    <section class="space-y-5">
+      <div class="space-y-1">
+        <div class="text-xs font-mono uppercase tracking-wider text-[var(--primary)]">Part 1 · Studio PBR Characters</div>
+        <h2 class="text-lg font-bold tracking-tight">Unseen CC0 Rigs — Stereo (<code>V = 2</code>) &amp; Monocular (<code>V = 1</code>)</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          Calibrated 50 mm perspective studio renders across quadruped locomotion, bipedal combat, and vertical rearing — recovered directly from unmodified rest-pose rigs with exact bone-length preservation (<code>≤ 0.002 mm</code> drift).
+        </p>
+      </div>
+
+      <div class="space-y-6">
+        <article class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm sm:text-base font-bold">1. Quadruped Wolf Galloping — Stereo (<code>V = 2</code>)</h3>
+              <p class="text-xs text-[var(--muted-foreground)]">Fast 4-cycle quadruped gallop with synchronized spine flexion, paw stride, and tail follow-through.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-xs font-mono px-2.5 py-0.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--primary)]">47 joints · Stereo Cascade + RTS</span>
+              <a href="demos/wolf_run_stereo.mp4" class="text-xs font-mono px-2 py-0.5 rounded-md border border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--primary)] transition">MP4</a>
+            </div>
+          </div>
+          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
+            <source src="demos/wolf_run_stereo.mp4" type="video/mp4" />
+          </video>
+        </article>
+
+        <article class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm sm:text-base font-bold">2. Biped Knight Walking &amp; Sword Strike — Stereo (<code>V = 2</code>)</h3>
+              <p class="text-xs text-[var(--muted-foreground)]">Armored biped transitioning from walk cycle into an overhead melee chop with rigid sword, shield, and helmet attachments.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-xs font-mono px-2.5 py-0.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--primary)]">23 joints · Stereo Cascade + RTS</span>
+              <a href="demos/knight_walk_attack_stereo.mp4" class="text-xs font-mono px-2 py-0.5 rounded-md border border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--primary)] transition">MP4</a>
+            </div>
+          </div>
+          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
+            <source src="demos/knight_walk_attack_stereo.mp4" type="video/mp4" />
+          </video>
+        </article>
+
+        <article class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm sm:text-base font-bold">3. Quadruped Horse Rearing — Monocular (<code>V = 1</code>, Side View)</h3>
+              <p class="text-xs text-[var(--muted-foreground)]">Single-camera 60° vertical rearing and airborne foreleg pawing recovered via P1 ray-space PnP, P3 root-relative kinematic completion, and P4 IFT coupling.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-xs font-mono px-2.5 py-0.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--chart-3)]">46 joints · Monocular P1 + P3 + P4</span>
+              <a href="demos/horse_rear_mono.mp4" class="text-xs font-mono px-2 py-0.5 rounded-md border border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--primary)] transition">MP4</a>
+            </div>
+          </div>
+          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
+            <source src="demos/horse_rear_mono.mp4" type="video/mp4" />
+          </video>
+        </article>
+      </div>
+    </section>
+
+    <!-- Section 2: AnyMove AI-Generated Stereo Video -->
+    <section class="space-y-5 pt-2 border-t border-[var(--border)]">
+      <div class="space-y-1">
+        <div class="text-xs font-mono uppercase tracking-wider text-[var(--chart-2)]">Part 2 · Real AI-Generated Video (AnyMove Benchmark Assets)</div>
+        <h2 class="text-lg font-bold tracking-tight">Exotic Multi-Limb &amp; Hard-Surface Creatures — Zero-Shot Stereo Cascade</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          Zero-shot inference directly on AI-generated stereo videos from the AnyMove benchmark — no per-creature dataset rendering or fine-tuning, recovering clean 3D skeletal motion onto unpainted original meshes across 6-limbed, heavy biped, and mechanical topologies.
+        </p>
+      </div>
+
+      <div class="space-y-6">
+        <article class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm sm:text-base font-bold">4. 6-Limbed Centaur Rearing — Stereo Cascade (<code>V = 2</code>)</h3>
+              <p class="text-xs text-[var(--muted-foreground)]">Mythological hexapod hybrid combining equine hind/fore legs with an articulated human torso and raised arms.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-xs font-mono px-2.5 py-0.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--chart-2)]">36 joints · Zero-Shot on AnyMove AI Video</span>
+              <a href="demos/centaur_rear_stereo.mp4" class="text-xs font-mono px-2 py-0.5 rounded-md border border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--primary)] transition">MP4</a>
+            </div>
+          </div>
+          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
+            <source src="demos/centaur_rear_stereo.mp4" type="video/mp4" />
+          </video>
+        </article>
+
+        <article class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm sm:text-base font-bold">5. Armored Ogre Swinging — Stereo Cascade (<code>V = 2</code>)</h3>
+              <p class="text-xs text-[var(--muted-foreground)]">Heavy non-standard brute proportions executing wide torso twists and arm swings across 124 frames.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-xs font-mono px-2.5 py-0.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--chart-2)]">22 joints · Zero-Shot on AnyMove AI Video</span>
+              <a href="demos/ogre_swing_stereo.mp4" class="text-xs font-mono px-2 py-0.5 rounded-md border border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--primary)] transition">MP4</a>
+            </div>
+          </div>
+          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
+            <source src="demos/ogre_swing_stereo.mp4" type="video/mp4" />
+          </video>
+        </article>
+
+        <article class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm sm:text-base font-bold">6. Hard-Surface Mech Stomping — Stereo Cascade (<code>V = 2</code>)</h3>
+              <p class="text-xs text-[var(--muted-foreground)]">Reverse-knee mechanical walker preserving rigid armored plates and joints with zero mesh melting (<code>0.5%</code> edge distortion).</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-xs font-mono px-2.5 py-0.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--chart-2)]">18 joints · Zero-Shot on AnyMove AI Video</span>
+              <a href="demos/mech_stomp_stereo.mp4" class="text-xs font-mono px-2 py-0.5 rounded-md border border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--primary)] transition">MP4</a>
+            </div>
+          </div>
+          <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
+            <source src="demos/mech_stomp_stereo.mp4" type="video/mp4" />
+          </video>
+        </article>
+      </div>
+    </section>
+
+    <footer class="pt-6 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+      <span>MoveDaRig — Zero-Shot Pure Rust + CUDA Inference</span>
+      <a href="index.html" class="font-mono text-[var(--primary)] hover:underline">View Technical Architecture Report →</a>
+    </footer>
+  </main>
+</body>
+</html>

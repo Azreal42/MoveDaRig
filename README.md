@@ -2,13 +2,15 @@
 
 **Zero-shot rig-agnostic 3D skeletal motion recovery in pure Rust + CUDA.**
 
-[![Architecture & Technical Report](https://img.shields.io/badge/Architecture_Page-GitHub_Pages-2563eb?style=for-the-badge)](https://azreal42.github.io/MoveDaRig/)
+[![Architecture & Technical Report](https://img.shields.io/badge/Architecture_Report-GitHub_Pages-2563eb?style=for-the-badge)](https://azreal42.github.io/MoveDaRig/)
+[![Zero-Shot Video Demos](https://img.shields.io/badge/Zero--Shot_Demos-6_Videos-7c3aed?style=for-the-badge)](https://azreal42.github.io/MoveDaRig/demos.html)
 [![Model Weights](https://img.shields.io/badge/Weights-HuggingFace_safetensors-f59e0b?style=for-the-badge)](https://huggingface.co/Azreal42/MoveDaRig)
 [![Runtime](https://img.shields.io/badge/Runtime-100%25_Rust_%2B_CUDA-15803d?style=for-the-badge)](#build-from-source)
 
 **MoveDaRig** transfers calibrated **stereo (`V = 2`)** or **monocular (`V = 1`)** video motion onto **arbitrary rigged 3D characters** zero-shot — without per-asset training, fixed skeletal templates, bone-name heuristics, or Python at runtime.
 
-- **Interactive Technical Architecture & Benchmarks**: **[azreal42.github.io/MoveDaRig](https://azreal42.github.io/MoveDaRig/)**
+- **Technical Architecture & Benchmarks**: **[azreal42.github.io/MoveDaRig](https://azreal42.github.io/MoveDaRig/)**
+- **Dedicated Zero-Shot Video Demos Page**: **[azreal42.github.io/MoveDaRig/demos.html](https://azreal42.github.io/MoveDaRig/demos.html)**
 - **Pretrained Weights (`safetensors`)**: **[huggingface.co/Azreal42/MoveDaRig](https://huggingface.co/Azreal42/MoveDaRig)**
 
 ---
@@ -17,7 +19,7 @@
 
 All examples below are unseen characters recovered **zero-shot** by the single unified MoveDaRig model (`model_p4_mono.safetensors`) running this Rust + CUDA binary. Left: calibrated input views; right: recovered 3D skeletal animation rendered from an unseen 3/4 camera.
 
-*(Interactive inline video players are also embedded on the [Project & Architecture Page](https://azreal42.github.io/MoveDaRig/#sec-demos).)*
+*(Dedicated interactive gallery page with inline HTML5 players: **[azreal42.github.io/MoveDaRig/demos.html](https://azreal42.github.io/MoveDaRig/demos.html)**.)*
 
 ### Studio PBR Characters (Stereo & Monocular)
 
@@ -54,7 +56,8 @@ https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/mech_stomp_stereo.mp4
 1. **Dual Vision Backbone**: Progressively fine-tuned **DINOv3 ViT-S/16** (`21.6M`, embedded in checkpoint) + permanently frozen **V-JEPA 2.1 ViT-B/16** (`86.4M`, intermediate blocks `{2, 5, 8}`) for motion disambiguation and occlusions.
 2. **Dense Canonical Surface Correspondence (NOCS)**: 6 alternating multi-view Transformer blocks (`d = 384`) + 2 factorized 1D-RoPE temporal layers + DPT/FPN residual decoder predicting dense `128 × 128` NOCS coordinates, relative depth, foreground mask, and heteroscedastic uncertainty.
 3. **Analytical Batched GPU `so(3)` LM Solver**: Recovers exact rigid-bone FK/LBS trajectories (`≤ 0.002 mm` bone-length drift) with Pass-2 dynamic crop-zoom, Stage-2 render-and-refine stereo cascade, and FP64 constant-velocity + `SO(3)` manifold RTS smoothing.
-4. **Monocular Completion Prior (`P1–P4`)**: 4-layer `RigAgnosticJointPrior` (`12.33M`) co-trained end-to-end via 1-step Implicit Function Theorem (IFT) gradients through the converged LM solver for occluded limbs and single-view depth ambiguity.
+4. **Monocular Completion Prior (`P1–P4`)**: 4-layer `RigAgnosticJointPrior` (`12.33M`) co-trained end-to-end via 1-step Implicit Function Theorem (IFT) gradients through the converged LM solver for occluded limbs, single-view depth ambiguity, and telephoto/quasi-orthographic optical-axis stability.
+5. **Weight-Space Programming (WSP)**: Deterministic, zero-gradient mechanistic circuit editing (`391` parameters = `0.00088%` of weights via declarative JSON recipes, natively supported in Rust with `apply-wsp` / `--wsp-script`) isolating temporal background suppression and monosemantic halo-FP neurons without retraining.
 
 ### Blind One-Shot Test Results (352 Unseen Rigs, 5,632 Poses)
 
