@@ -250,6 +250,7 @@ fn cmd_infer(args: &[String]) -> Result<(), String> {
         mono_silhouette_weight: mono_sil_weight.unwrap_or(if monocular { 0.4 } else { 0.0 }),
         joint_prior_rot_weight: jp_rot_weight.unwrap_or(if has_jp { 4.0 } else { 0.0 }),
         joint_prior_pos_weight: jp_pos_weight.unwrap_or(if has_jp { 1.5 } else { 0.0 }),
+        mono_aniso_tau: if monocular { 0.40 } else { 0.0 },
         ..SolverConfig::default()
     };
 

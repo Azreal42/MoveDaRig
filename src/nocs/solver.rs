@@ -65,6 +65,11 @@ pub struct SolverConfig {
     // P3 visibility-adaptive rig-agnostic kinematic completion prior weights
     pub joint_prior_rot_weight: f64,
     pub joint_prior_pos_weight: f64,
+    // Anisotropic null-space monocular regularization (inactive when <= 0.0 or V >= 2)
+    pub mono_aniso_tau: f64,
+    pub mono_aniso_reg_inplane: f64,
+    pub mono_aniso_temp_ratio: f64,
+    pub mono_aniso_p3_damp: f64,
 }
 
 impl Default for SolverConfig {
@@ -113,6 +118,10 @@ impl Default for SolverConfig {
             mono_silhouette_weight: 0.0,
             joint_prior_rot_weight: 0.0,
             joint_prior_pos_weight: 0.0,
+            mono_aniso_tau: 0.0,
+            mono_aniso_reg_inplane: 0.12,
+            mono_aniso_temp_ratio: 0.75,
+            mono_aniso_p3_damp: 0.20,
         }
     }
 }
@@ -1984,6 +1993,8 @@ pub fn solve_poses_lm_full(
         None
     };
 
+    let use_mono_aniso = cfg.mono_aniso_tau > 0.0 && is_mono_view(corr);
+
     let prior_pos_f = prior_joint_pos_rel.map(|t| t.to_device(dev).to_kind(kind));
     let prior_pos_data = if let (Some(_), true) =
         (prior_pos_f.as_ref(), cfg.joint_prior_pos_weight > 0.0)
@@ -2268,12 +2279,96 @@ pub fn solve_poses_lm_full(
     let mut lam = Tensor::full([b], cfg.lm_damping_init, (kind, dev));
     let eye_d = Tensor::eye(d, (kind, dev)).unsqueeze(0);
 
+    struct AnisoMetrics {
+        reg: Tensor,           // [B, J, 3, 3]
+        temp: Option<Tensor>,  // [B, J, 3, 3]
+        prior: Option<Tensor>, // [B, J, 3, 3]
+    }
+    let embed_blk_diag = |blk: &Tensor| -> Tensor {
+        let blk_mat = Tensor::zeros([b, 3 * j, 3 * j], (kind, dev));
+        let _ = blk_mat
+            .view([b, j, 3, j, 3])
+            .diagonal(0, 1, 3)
+            .copy_(&blk.permute([0, 2, 3, 1]));
+        let out = Tensor::zeros([b, d, d], (kind, dev));
+        let _ = out
+            .narrow(1, 0, 3 * j)
+            .narrow(2, 0, 3 * j)
+            .copy_(&blk_mat);
+        out
+    };
+    let build_aniso_from_h2 = |h2_mat: &Tensor| -> AnisoMetrics {
+        // Lever-arm-proportional anisotropic null-space metric from per-joint 3x3 H_2d:
+        // - Unobserved / out-of-plane axes (lam << tau): s_obs -> 0, full reg/temporal/P3 preserved.
+        // - Well-conditioned proximal/trunk joints (c * lam >= reg): min(reg, c * lam) = reg (untouched).
+        // - Lever-arm-starved distal limbs (tau < lam << reg/c): capped proportionally to lam so
+        //   visible in-plane flexion (e.g. rearing knees) is never crushed by fixed scalar stiffness.
+        let h2_blk = h2_mat
+            .narrow(1, 0, 3 * j)
+            .narrow(2, 0, 3 * j)
+            .contiguous()
+            .view([b, j, 3, j, 3])
+            .diagonal(0, 1, 3)
+            .permute([0, 3, 1, 2])
+            .contiguous();
+        let h2_sym = (&h2_blk + h2_blk.transpose(-1, -2)) * 0.5;
+        let (evals, evecs) = h2_sym.linalg_eigh("L");
+        let lam_p = evals.clamp_min(0.0);
+        let lam2 = lam_p.square();
+        let tau2 = cfg.mono_aniso_tau * cfg.mono_aniso_tau;
+        let s_obs = &lam2 / (&lam2 + tau2); // [B, J, 3] in [0, 1]
+        let nr_j1 = nonroot_f.view([1, j, 1]);
+        let ev_t = evecs.transpose(-1, -2);
+
+        let r_hi = reg_j.unsqueeze(-1);
+        let r_cap = r_hi.minimum(&(&lam_p * cfg.mono_aniso_reg_inplane).clamp_min(0.15));
+        let r_eigs = (&r_hi * (-&s_obs + 1.0) + &r_cap * &s_obs) * &nr_j1;
+        let reg = evecs.matmul(&(r_eigs.unsqueeze(-1) * &ev_t));
+
+        let temp = if temporal_prev_rot.is_some() && cfg.temporal_weight > 0.0 {
+            let wt = Tensor::full_like(&lam_p, cfg.temporal_weight);
+            let t_cap = wt.minimum(&(&lam_p * cfg.mono_aniso_temp_ratio).clamp_min(0.8));
+            let s_nr = &s_obs * &nr_j1;
+            let t_eigs = &wt * (-&s_nr + 1.0) + &t_cap * &s_nr;
+            Some(evecs.matmul(&(t_eigs.unsqueeze(-1) * &ev_t)))
+        } else {
+            None
+        };
+
+        let prior = w_prior_rot.as_ref().map(|wpr| {
+            let p_hi = wpr.unsqueeze(-1);
+            let p_cap = p_hi.minimum(&(&lam_p * cfg.mono_aniso_p3_damp));
+            let p_eigs = &p_hi * (-&s_obs + 1.0) + &p_cap * &s_obs;
+            evecs.matmul(&(p_eigs.unsqueeze(-1) * &ev_t))
+        });
+
+        AnisoMetrics { reg, temp, prior }
+    };
+
+    let mut aniso_opt: Option<AnisoMetrics> = if use_mono_aniso {
+        let eye_bj = eye3.view([1, 1, 3, 3]).expand([b, j, 3, 3], false);
+        Some(AnisoMetrics {
+            reg: reg_j.unsqueeze(-1).unsqueeze(-1) * &eye_bj,
+            temp: if temporal_prev_rot.is_some() && cfg.temporal_weight > 0.0 {
+                Some(&eye_bj * cfg.temporal_weight)
+            } else {
+                None
+            },
+            prior: w_prior_rot
+                .as_ref()
+                .map(|wpr| wpr.unsqueeze(-1).unsqueeze(-1) * &eye_bj),
+        })
+    } else {
+        None
+    };
+
     type MonoZState = (Tensor, Tensor, Tensor, Tensor);
     let eval_cost = |j_rot: &Tensor,
                      g_rot: &Tensor,
                      g_t: &Tensor,
                      h2_delta: f64,
-                     h3_delta: f64|
+                     h3_delta: f64,
+                     aniso: Option<&AnisoMetrics>|
      -> Result<(Tensor, Tensor, Tensor, Tensor, Tensor, Tensor, Option<MonoZState>), String> {
         let (_, jw) = fk_from_matrices(rig, j_rot, Some(g_rot), Some(g_t));
         let y = lbs_deform_points(
@@ -2352,9 +2447,13 @@ pub fn solve_poses_lm_full(
                 .sum_dim_intlist([-1i64].as_slice(), false, None);
 
         let theta = so3_log(j_rot);
-        let mut c_reg = 0.5
-            * (&reg_j * theta.square().sum_dim_intlist([-1i64].as_slice(), false, None))
-                .sum_dim_intlist([-1i64].as_slice(), false, None);
+        let mut c_reg = if let Some(am) = aniso {
+            0.5 * (&theta * am.reg.matmul(&theta.unsqueeze(-1)).squeeze_dim(-1))
+                .sum_dim_intlist([-1i64, -2].as_slice(), false, None)
+        } else {
+            0.5 * (&reg_j * theta.square().sum_dim_intlist([-1i64].as_slice(), false, None))
+                .sum_dim_intlist([-1i64].as_slice(), false, None)
+        };
         if cfg.joint_limit_weight > 0.0 && cfg.max_joint_angle_rad > 0.0 {
             let ang_j = theta.linalg_norm(2.0, [-1i64].as_slice(), false, None);
             let ex_j = (ang_j - cfg.max_joint_angle_rad).relu() * nonroot_f.unsqueeze(0);
@@ -2366,20 +2465,34 @@ pub fn solve_poses_lm_full(
         if let Some(prev_r) = temporal_prev_rot {
             if cfg.temporal_weight > 0.0 {
                 let d_temp = so3_log(&prev_r.transpose(-1, -2).matmul(j_rot));
-                c_reg = c_reg
-                    + 0.5
-                        * cfg.temporal_weight
-                        * d_temp
-                            .square()
-                            .sum_dim_intlist([-1i64, -2].as_slice(), false, None);
+                c_reg = if let Some(t_mat) = aniso.and_then(|am| am.temp.as_ref()) {
+                    c_reg
+                        + 0.5
+                            * (&d_temp * t_mat.matmul(&d_temp.unsqueeze(-1)).squeeze_dim(-1))
+                                .sum_dim_intlist([-1i64, -2].as_slice(), false, None)
+                } else {
+                    c_reg
+                        + 0.5
+                            * cfg.temporal_weight
+                            * d_temp
+                                .square()
+                                .sum_dim_intlist([-1i64, -2].as_slice(), false, None)
+                };
             }
         }
         if let (Some(pr), Some(wpr)) = (prior_rot_f.as_ref(), w_prior_rot.as_ref()) {
             let d_pr = so3_log(&pr.transpose(-1, -2).matmul(j_rot));
-            c_reg = c_reg
-                + 0.5
-                    * (wpr * d_pr.square().sum_dim_intlist([-1i64].as_slice(), false, None))
-                        .sum_dim_intlist([-1i64].as_slice(), false, None);
+            c_reg = if let Some(p_mat) = aniso.and_then(|am| am.prior.as_ref()) {
+                c_reg
+                    + 0.5
+                        * (&d_pr * p_mat.matmul(&d_pr.unsqueeze(-1)).squeeze_dim(-1))
+                            .sum_dim_intlist([-1i64, -2].as_slice(), false, None)
+            } else {
+                c_reg
+                    + 0.5
+                        * (wpr * d_pr.square().sum_dim_intlist([-1i64].as_slice(), false, None))
+                            .sum_dim_intlist([-1i64].as_slice(), false, None)
+            };
         }
         if let (Some(pp), Some((w_pp, _, _, _, r_pidx))) =
             (prior_pos_f.as_ref(), prior_pos_data.as_ref())
@@ -2541,6 +2654,7 @@ pub fn solve_poses_lm_full(
             &global_trans,
             cfg.huber_2d_delta * init_mult,
             cfg.huber_3d_delta * init_mult,
+            aniso_opt.as_ref(),
         )?;
 
     let r0 = corr.cam_r.select(2, 0);
@@ -2575,8 +2689,14 @@ pub fn solve_poses_lm_full(
         let h2_d = cfg.huber_2d_delta * mult;
         let h3_d = cfg.huber_3d_delta * mult;
         if cfg.coarse_huber_mult > 1.0 && it == half_iters && half_iters > 0 {
-            let (cc, cjw, _, cr3, cr2, cws, cmz) =
-                eval_cost(&joint_rot, &global_rot, &global_trans, h2_d, h3_d)?;
+            let (cc, cjw, _, cr3, cr2, cws, cmz) = eval_cost(
+                &joint_rot,
+                &global_rot,
+                &global_trans,
+                h2_d,
+                h3_d,
+                aniso_opt.as_ref(),
+            )?;
             cur_cost = cc;
             cur_jw = cjw;
             cur_r3 = cr3;
@@ -2654,7 +2774,37 @@ pub fn solve_poses_lm_full(
         let wj2_f = (&j2 * w2.unsqueeze(-1).unsqueeze(-1))
             .reshape([b, m * 2, d])
             .transpose(1, 2);
-        h_mat = h_mat + wj2_f.bmm(&j2.reshape([b, m * 2, d])) + &h_reg_mat;
+        let h2_mat = wj2_f.bmm(&j2.reshape([b, m * 2, d]));
+        if use_mono_aniso && (it == 0 || (it == half_iters && half_iters > 0)) {
+            aniso_opt = Some(build_aniso_from_h2(&h2_mat));
+            let (cc, cjw, _, cr3, cr2, cws, cmz) = eval_cost(
+                &joint_rot,
+                &global_rot,
+                &global_trans,
+                h2_d,
+                h3_d,
+                aniso_opt.as_ref(),
+            )?;
+            cur_cost = cc;
+            cur_jw = cjw;
+            cur_r3 = cr3;
+            cur_r2 = cr2;
+            cur_ws = cws;
+            cur_mono_z = cmz;
+        }
+        let h_reg_cur = if let Some(ref am) = aniso_opt {
+            let mut tot_blk = am.reg.shallow_clone();
+            if let Some(ref tm) = am.temp {
+                tot_blk = tot_blk + tm;
+            }
+            if let Some(ref pm) = am.prior {
+                tot_blk = tot_blk + pm;
+            }
+            embed_blk_diag(&tot_blk)
+        } else {
+            h_reg_mat.shallow_clone()
+        };
+        h_mat = h_mat + h2_mat + h_reg_cur;
         g_vec = g_vec + wj2_f.bmm(&cur_r2.reshape([b, m * 2, 1])).squeeze_dim(-1);
 
         if let Some((ref d_fg, ref gx_fg, ref gy_fg, ref v_sub, ref si_sub, ref sw_sub)) = sil_data
@@ -2936,7 +3086,14 @@ pub fn solve_poses_lm_full(
         }
 
         let theta = so3_log(&joint_rot); // [B, J, 3]
-        let mut g_j_add = &reg_diag * theta.reshape([b, 3 * j]);
+        let mut g_j_add = if let Some(ref am) = aniso_opt {
+            am.reg
+                .matmul(&theta.unsqueeze(-1))
+                .squeeze_dim(-1)
+                .reshape([b, 3 * j])
+        } else {
+            &reg_diag * theta.reshape([b, 3 * j])
+        };
         if cfg.joint_limit_weight > 0.0 && cfg.max_joint_angle_rad > 0.0 {
             let ang_j = theta
                 .linalg_norm(2.0, [-1i64].as_slice(), false, None)
@@ -2977,15 +3134,30 @@ pub fn solve_poses_lm_full(
         }
         if let Some(prev_r) = temporal_prev_rot {
             if cfg.temporal_weight > 0.0 {
-                let d_temp =
-                    so3_log(&prev_r.transpose(-1, -2).matmul(&joint_rot)).reshape([b, 3 * j]);
-                g_j_add = g_j_add + cfg.temporal_weight * d_temp;
+                let d_temp = so3_log(&prev_r.transpose(-1, -2).matmul(&joint_rot));
+                if let Some(t_mat) = aniso_opt.as_ref().and_then(|am| am.temp.as_ref()) {
+                    g_j_add = g_j_add
+                        + t_mat
+                            .matmul(&d_temp.unsqueeze(-1))
+                            .squeeze_dim(-1)
+                            .reshape([b, 3 * j]);
+                } else {
+                    g_j_add = g_j_add + cfg.temporal_weight * d_temp.reshape([b, 3 * j]);
+                }
             }
         }
         if let (Some(pr), Some(wpr)) = (prior_rot_f.as_ref(), w_prior_rot.as_ref()) {
-            let d_pr = so3_log(&pr.transpose(-1, -2).matmul(&joint_rot)).reshape([b, 3 * j]);
-            let wpr3 = wpr.unsqueeze(-1).expand([b, j, 3], false).reshape([b, 3 * j]);
-            g_j_add = g_j_add + wpr3 * d_pr;
+            let d_pr = so3_log(&pr.transpose(-1, -2).matmul(&joint_rot));
+            if let Some(p_mat) = aniso_opt.as_ref().and_then(|am| am.prior.as_ref()) {
+                g_j_add = g_j_add
+                    + p_mat
+                        .matmul(&d_pr.unsqueeze(-1))
+                        .squeeze_dim(-1)
+                        .reshape([b, 3 * j]);
+            } else {
+                let wpr3 = wpr.unsqueeze(-1).expand([b, j, 3], false).reshape([b, 3 * j]);
+                g_j_add = g_j_add + wpr3 * d_pr.reshape([b, 3 * j]);
+            }
         }
         g_vec = g_vec + Tensor::cat(&[&g_j_add, &extra_zeros], -1);
 
@@ -3043,8 +3215,14 @@ pub fn solve_poses_lm_full(
             )
         };
 
-        let (cand_cost, cand_jw, _, cand_r3, cand_r2, cand_ws, cand_mz) =
-            eval_cost(&cand_j_rot, &cand_g_rot, &cand_g_t, h2_d, h3_d)?;
+        let (cand_cost, cand_jw, _, cand_r3, cand_r2, cand_ws, cand_mz) = eval_cost(
+            &cand_j_rot,
+            &cand_g_rot,
+            &cand_g_t,
+            h2_d,
+            h3_d,
+            aniso_opt.as_ref(),
+        )?;
         let accept = cand_cost.lt_tensor(&cur_cost);
         let acc1 = accept.unsqueeze(-1);
         let acc2 = acc1.unsqueeze(-1);
