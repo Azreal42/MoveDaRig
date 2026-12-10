@@ -207,7 +207,9 @@ fn parse_npy_bytes(raw: &[u8]) -> Result<NpyArray, String> {
         .map_err(|e| format!("NPY header UTF-8 error: {e}"))?;
     let (dtype, fortran_order, shape) = parse_npy_header(hdr_str)?;
     if fortran_order && shape.len() > 1 {
-        return Err(format!("Fortran-order multi-dim NPY not supported: {shape:?}"));
+        return Err(format!(
+            "Fortran-order multi-dim NPY not supported: {shape:?}"
+        ));
     }
     let numel: usize = shape.iter().copied().product();
     let expected_bytes = numel
@@ -236,9 +238,7 @@ impl NpyArray {
         let off = elem_idx * self.dtype.itemsize();
         match self.dtype {
             NpyDtype::F32 => f32::from_le_bytes(self.data[off..off + 4].try_into().unwrap()),
-            NpyDtype::F64 => {
-                f64::from_le_bytes(self.data[off..off + 8].try_into().unwrap()) as f32
-            }
+            NpyDtype::F64 => f64::from_le_bytes(self.data[off..off + 8].try_into().unwrap()) as f32,
             NpyDtype::F16 => f16_to_f32(u16::from_le_bytes(
                 self.data[off..off + 2].try_into().unwrap(),
             )),

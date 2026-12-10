@@ -63,13 +63,22 @@ impl VjepaBackbone {
         bf16: bool,
     ) -> Result<Self, String> {
         if config.model_type != "vjepa2_1_vit" {
-            return Err(format!("Unsupported V-JEPA model_type: {}", config.model_type));
+            return Err(format!(
+                "Unsupported V-JEPA model_type: {}",
+                config.model_type
+            ));
         }
         let d = config.embed_dim;
         let mlp_hidden = (d as f64 * config.mlp_ratio).round() as i64;
         weights.check(
             "patch_embed.proj.weight",
-            &[d, config.in_chans, config.tubelet_size, config.patch_size, config.patch_size],
+            &[
+                d,
+                config.in_chans,
+                config.tubelet_size,
+                config.patch_size,
+                config.patch_size,
+            ],
         )?;
         weights.check("patch_embed.proj.bias", &[d])?;
         if config.img_temporal_dim_size.is_some() {
@@ -166,8 +175,14 @@ impl VjepaBackbone {
         let (ch, sh) = axis_cos_sin(&h_ids);
         let (cw, sw) = axis_cos_sin(&w_ids);
 
-        let cos = Tensor::cat(&[&cd, &ch, &cw], -1).unsqueeze(0).unsqueeze(0).contiguous();
-        let sin = Tensor::cat(&[&sd, &sh, &sw], -1).unsqueeze(0).unsqueeze(0).contiguous();
+        let cos = Tensor::cat(&[&cd, &ch, &cw], -1)
+            .unsqueeze(0)
+            .unsqueeze(0)
+            .contiguous();
+        let sin = Tensor::cat(&[&sd, &sh, &sw], -1)
+            .unsqueeze(0)
+            .unsqueeze(0)
+            .contiguous();
         self.rope_cache
             .lock()
             .expect("vjepa rope_cache")
@@ -211,8 +226,13 @@ impl VjepaBackbone {
                 .layer_norm([d], Some(w), Some(b), self.config.layer_norm_eps, true)
                 .to_kind(Kind::BFloat16)
         } else {
-            x.to_kind(Kind::Float)
-                .layer_norm([d], Some(w), Some(b), self.config.layer_norm_eps, true)
+            x.to_kind(Kind::Float).layer_norm(
+                [d],
+                Some(w),
+                Some(b),
+                self.config.layer_norm_eps,
+                true,
+            )
         }
     }
 
@@ -268,7 +288,10 @@ impl VjepaBackbone {
         } else if x.dim() == 5 {
             x.shallow_clone()
         } else {
-            return Err(format!("V-JEPA expects 4D or 5D input, got dim={}", x.dim()));
+            return Err(format!(
+                "V-JEPA expects 4D or 5D input, got dim={}",
+                x.dim()
+            ));
         };
         let s = x5.size();
         let (b, t_in, h_in, w_in) = (s[0], s[2], s[3], s[4]);
@@ -289,18 +312,39 @@ impl VjepaBackbone {
         let w_tok = w_in / p;
         let n_tok = t_tok * h_tok * w_tok;
 
-        let compute_kind = if self.bf16 { Kind::BFloat16 } else { Kind::Float };
+        let compute_kind = if self.bf16 {
+            Kind::BFloat16
+        } else {
+            Kind::Float
+        };
         let x_cast = x5.to_kind(compute_kind).contiguous();
 
         let (pe_prefix, stride_t, mod_name) = if is_img {
             ("patch_embed_img.proj", 1i64, "img_mod_embed")
         } else {
-            ("patch_embed.proj", self.config.tubelet_size, "video_mod_embed")
+            (
+                "patch_embed.proj",
+                self.config.tubelet_size,
+                "video_mod_embed",
+            )
         };
-        let pe_w = self.weights.get(&format!("{pe_prefix}.weight")).to_kind(compute_kind);
-        let pe_b = self.weights.get(&format!("{pe_prefix}.bias")).to_kind(compute_kind);
+        let pe_w = self
+            .weights
+            .get(&format!("{pe_prefix}.weight"))
+            .to_kind(compute_kind);
+        let pe_b = self
+            .weights
+            .get(&format!("{pe_prefix}.bias"))
+            .to_kind(compute_kind);
         let mut hidden = x_cast
-            .conv3d(&pe_w, Some(&pe_b), [stride_t, p, p], [0, 0, 0], [1, 1, 1], 1)
+            .conv3d(
+                &pe_w,
+                Some(&pe_b),
+                [stride_t, p, p],
+                [0, 0, 0],
+                [1, 1, 1],
+                1,
+            )
             .flatten(2, -1)
             .transpose(1, 2)
             .contiguous(); // [B, N, D]
@@ -325,7 +369,9 @@ impl VjepaBackbone {
         for i in 0..=max_layer {
             let blk = format!("blocks.{i}");
             let h1 = self.layer_norm(&hidden, &format!("{blk}.norm1"));
-            let qkv = self.weights.linear(&h1, &format!("{blk}.attn.qkv"), self.bf16);
+            let qkv = self
+                .weights
+                .linear(&h1, &format!("{blk}.attn.qkv"), self.bf16);
             let qkv_u = qkv.reshape([b, n_tok, 3, nh, hd]).permute([2, 0, 3, 1, 4]);
             let mut q = qkv_u.select(0, 0);
             let mut k = qkv_u.select(0, 1);
@@ -348,8 +394,13 @@ impl VjepaBackbone {
                     false,
                 )
             };
-            let attn_flat = attn.transpose(1, 2).contiguous().reshape([b, n_tok, self.config.embed_dim]);
-            let y = self.weights.linear(&attn_flat, &format!("{blk}.attn.proj"), self.bf16);
+            let attn_flat =
+                attn.transpose(1, 2)
+                    .contiguous()
+                    .reshape([b, n_tok, self.config.embed_dim]);
+            let y = self
+                .weights
+                .linear(&attn_flat, &format!("{blk}.attn.proj"), self.bf16);
             hidden = &hidden + y;
 
             let h2 = self.layer_norm(&hidden, &format!("{blk}.norm2"));
@@ -357,7 +408,9 @@ impl VjepaBackbone {
                 .weights
                 .linear(&h2, &format!("{blk}.mlp.fc1"), self.bf16)
                 .gelu("none");
-            let m = self.weights.linear(&m, &format!("{blk}.mlp.fc2"), self.bf16);
+            let m = self
+                .weights
+                .linear(&m, &format!("{blk}.mlp.fc2"), self.bf16);
             hidden = &hidden + m;
 
             if let Some(pos) = self.config.hierarchical_layers.iter().position(|&l| l == i) {
@@ -384,7 +437,11 @@ impl VjepaBackbone {
 
     /// Concatenate requested early-exit hierarchical taps along the feature dimension:
     /// returns `[B, T_tok, H_tok, W_tok, D * tap_positions.len()]` in FP32.
-    pub fn forward_taps_concat(&self, x: &Tensor, tap_positions: &[usize]) -> Result<Tensor, String> {
+    pub fn forward_taps_concat(
+        &self,
+        x: &Tensor,
+        tap_positions: &[usize],
+    ) -> Result<Tensor, String> {
         let taps = self.forward_taps(x, tap_positions)?;
         if taps.len() == 1 {
             Ok(taps.into_iter().next().unwrap())
@@ -439,9 +496,10 @@ impl VjepaBackbone {
             let x5 = chunk.permute([0, 2, 1, 3, 4]).contiguous();
             let feats = self.forward_taps_concat(&x5, tap_positions)?; // [V, T_tok, H_tok, W_tok, D_cat]
             let t_pad = valid_len + pad;
-            let flat = feats
-                .permute([0, 2, 3, 4, 1])
-                .reshape([v * h_tok * w_tok, d_cat, feats.size()[1]]);
+            let flat =
+                feats
+                    .permute([0, 2, 3, 4, 1])
+                    .reshape([v * h_tok * w_tok, d_cat, feats.size()[1]]);
             let up = flat
                 .upsample_linear1d([t_pad], false, None)
                 .narrow(2, 0, valid_len)

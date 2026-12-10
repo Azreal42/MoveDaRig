@@ -176,8 +176,12 @@ fn cmd_infer(args: &[String]) -> Result<(), String> {
                 cascade_min_source_px = parse_num(next_val(args, &mut i, flag)?, flag)?
             }
             "--mono-cascade" => mono_cascade = true,
-            "--jp-rot-weight" => jp_rot_weight = Some(parse_num(next_val(args, &mut i, flag)?, flag)?),
-            "--jp-pos-weight" => jp_pos_weight = Some(parse_num(next_val(args, &mut i, flag)?, flag)?),
+            "--jp-rot-weight" => {
+                jp_rot_weight = Some(parse_num(next_val(args, &mut i, flag)?, flag)?)
+            }
+            "--jp-pos-weight" => {
+                jp_pos_weight = Some(parse_num(next_val(args, &mut i, flag)?, flag)?)
+            }
             "--mono-sil-weight" => {
                 mono_sil_weight = Some(parse_num(next_val(args, &mut i, flag)?, flag)?)
             }

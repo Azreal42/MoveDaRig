@@ -182,7 +182,14 @@ pub fn rotary(
         let (mut oq, mut ok) = (std::ptr::null_mut(), std::ptr::null_mut());
         let status = match (q.kind(), k.kind()) {
             (Kind::Float, Kind::Float) => unsafe {
-                movedarig_rotary(q.as_ptr(), k.as_ptr(), c.as_ptr(), s.as_ptr(), &mut oq, &mut ok)
+                movedarig_rotary(
+                    q.as_ptr(),
+                    k.as_ptr(),
+                    c.as_ptr(),
+                    s.as_ptr(),
+                    &mut oq,
+                    &mut ok,
+                )
             },
             (Kind::BFloat16, Kind::BFloat16) => unsafe {
                 movedarig_rotary_bf16_to_f32(
@@ -235,7 +242,14 @@ pub fn rotary_bf16(
         {
             let (mut oq, mut ok) = (std::ptr::null_mut(), std::ptr::null_mut());
             let status = unsafe {
-                movedarig_rotary(q.as_ptr(), k.as_ptr(), c.as_ptr(), s.as_ptr(), &mut oq, &mut ok)
+                movedarig_rotary(
+                    q.as_ptr(),
+                    k.as_ptr(),
+                    c.as_ptr(),
+                    s.as_ptr(),
+                    &mut oq,
+                    &mut ok,
+                )
             };
             if status != 0 {
                 return result(std::ptr::null_mut()).map(|_| unreachable!());

@@ -1,0 +1,594 @@
+//! Dense foreground correspondence extraction, ROI merging, and P1 monocular ray/depth helpers.
+
+use super::super::geometry::PreparedNocsRig;
+use super::config::{Correspondences, SolverConfig};
+use tch::{Kind, Tensor};
+
+#[allow(clippy::too_many_arguments)]
+pub fn extract_correspondences(
+    rig: &PreparedNocsRig,
+    pred_nocs: &Tensor,      // [B, C, 3, H, W]
+    pred_z_rel: &Tensor,     // [B, C, 1, H, W]
+    pred_conf_nocs: &Tensor, // [B, C, 1, H, W]
+    pred_conf_z: &Tensor,    // [B, C, 1, H, W]
+    pred_fg: &Tensor,        // [B, C, 1, H, W]
+    w2c: &Tensor,            // [B, C, 4, 4]
+    k: &Tensor,              // [B, C, 3, 3]
+    res: &Tensor,            // [B, C, 2]
+    near: &Tensor,           // [B, C]
+    far: &Tensor,            // [B, C]
+    cfg: SolverConfig,
+) -> Correspondences {
+    let _ng = tch::no_grad_guard();
+    let s = pred_nocs.size();
+    let (b, c, h, w) = (s[0], s[1], s[3], s[4]);
+    let dev = pred_nocs.device();
+    let opts = (Kind::Float, dev);
+
+    let pred_nocs = pred_nocs.to_kind(Kind::Float);
+    let pred_z_rel = pred_z_rel.to_kind(Kind::Float);
+    let pred_conf_nocs = pred_conf_nocs.to_kind(Kind::Float).clamp(1e-4, 1e3);
+    let pred_conf_z = pred_conf_z.to_kind(Kind::Float).clamp(1e-4, 1e3);
+    let pred_fg = pred_fg.to_kind(Kind::Float);
+    let w2c_f = w2c.to_kind(Kind::Float);
+    let k_f = k.to_kind(Kind::Float);
+    let res_f = res.to_kind(Kind::Float);
+    let near_f = near.to_kind(Kind::Float);
+    let far_f = far.to_kind(Kind::Float);
+
+    let ys = (Tensor::arange(h, opts) + 0.5) / (h as f64);
+    let xs = (Tensor::arange(w, opts) + 0.5) / (w as f64);
+    let grid = Tensor::meshgrid_indexing(&[ys, xs], "ij");
+    let yy = &grid[0];
+    let xx = &grid[1];
+
+    let k_inv = Tensor::linalg_inv(&k_f);
+    let d_ref = (&near_f + &far_f) * 0.5;
+
+    let fg_plane = pred_fg.select(2, 0); // [B, C, H, W]
+    let fg_ok = fg_plane.gt(cfg.fg_threshold);
+    let cn_plane = pred_conf_nocs.select(2, 0);
+    let neg_ones = Tensor::full_like(&fg_plane, -1.0);
+    let score = (&cn_plane * &fg_plane).where_self(&fg_ok, &neg_ones);
+    let fg_flat = fg_ok.reshape([b, c, h * w]);
+
+    let g = cfg.sample_grid.min(h).min(w);
+    let (top_idx, sel_fg, p_per_view) = if cfg.compact_fg {
+        let (cand_idx, cand_fg) = if g == h && g == w {
+            let idx = Tensor::arange(h * w, (Kind::Int64, dev))
+                .reshape([1, 1, h * w])
+                .expand([b, c, h * w], false);
+            (idx, fg_flat.shallow_clone())
+        } else if h % g == 0 && w % g == 0 {
+            let sh = h / g;
+            let sw = w / g;
+            let score_cells = score
+                .reshape([b, c, g, sh, g, sw])
+                .permute([0, 1, 2, 4, 3, 5])
+                .reshape([b, c, g * g, sh * sw]);
+            let best_in_cell = score_cells.argmax(-1, false);
+            let gy = Tensor::arange(g, (Kind::Int64, dev))
+                .unsqueeze(1)
+                .expand([g, g], false)
+                .reshape([-1]);
+            let gx = Tensor::arange(g, (Kind::Int64, dev))
+                .unsqueeze(0)
+                .expand([g, g], false)
+                .reshape([-1]);
+            let ci = (gy.unsqueeze(0).unsqueeze(0) * sh + best_in_cell.floor_divide_scalar(sw)) * w
+                + (gx.unsqueeze(0).unsqueeze(0) * sw + best_in_cell.remainder(sw));
+            let cf = fg_flat.gather(2, &ci, false);
+            (ci, cf)
+        } else {
+            let ys_i = Tensor::linspace(0.0, (h - 1) as f64, g, opts).to_kind(Kind::Int64);
+            let xs_i = Tensor::linspace(0.0, (w - 1) as f64, g, opts).to_kind(Kind::Int64);
+            let mg = Tensor::meshgrid_indexing(&[ys_i, xs_i], "ij");
+            let ci = (&mg[0] * w + &mg[1])
+                .reshape([1, 1, -1])
+                .expand([b, c, -1], false)
+                .contiguous();
+            let cf = fg_flat.gather(2, &ci, false);
+            (ci, cf)
+        };
+        let fg_counts = cand_fg.sum_dim_intlist([-1i64].as_slice(), false, None);
+        let max_fg = if fg_counts.numel() > 0 {
+            fg_counts.max().int64_value(&[])
+        } else {
+            0
+        };
+        let pv = max_fg.min(cfg.max_fg_points_per_view).max(1);
+        let ti = Tensor::zeros([b, c, pv], (Kind::Int64, dev));
+        let sf = Tensor::zeros([b, c, pv], (Kind::Bool, dev));
+        for bi in 0..b {
+            for ci in 0..c {
+                let nz = cand_fg
+                    .select(0, bi)
+                    .select(0, ci)
+                    .nonzero()
+                    .squeeze_dim(-1);
+                let n_k = nz.size()[0];
+                if n_k == 0 {
+                    continue;
+                }
+                let src_row = cand_idx.select(0, bi).select(0, ci);
+                if n_k <= pv {
+                    let vals = src_row.index_select(0, &nz);
+                    let _ = ti
+                        .select(0, bi)
+                        .select(0, ci)
+                        .narrow(0, 0, n_k)
+                        .copy_(&vals);
+                    let _ = sf.select(0, bi).select(0, ci).narrow(0, 0, n_k).fill_(1);
+                } else {
+                    let pick = Tensor::linspace(0.0, (n_k - 1) as f64, pv, opts)
+                        .round()
+                        .to_kind(Kind::Int64);
+                    let sel = nz.index_select(0, &pick);
+                    let vals = src_row.index_select(0, &sel);
+                    let _ = ti.select(0, bi).select(0, ci).copy_(&vals);
+                    let _ = sf.select(0, bi).select(0, ci).fill_(1);
+                }
+            }
+        }
+        (ti, sf, pv)
+    } else if h % g == 0 && w % g == 0 {
+        let sh = h / g;
+        let sw = w / g;
+        let score_cells = score
+            .reshape([b, c, g, sh, g, sw])
+            .permute([0, 1, 2, 4, 3, 5])
+            .reshape([b, c, g * g, sh * sw]);
+        let best_in_cell = score_cells.argmax(-1, false);
+        let gy = Tensor::arange(g, (Kind::Int64, dev))
+            .unsqueeze(1)
+            .expand([g, g], false)
+            .reshape([-1]);
+        let gx = Tensor::arange(g, (Kind::Int64, dev))
+            .unsqueeze(0)
+            .expand([g, g], false)
+            .reshape([-1]);
+        let iy = gy.unsqueeze(0).unsqueeze(0) * sh + best_in_cell.floor_divide_scalar(sw);
+        let ix = gx.unsqueeze(0).unsqueeze(0) * sw + best_in_cell.remainder(sw);
+        let ti = iy * w + ix;
+        let sf = fg_flat.gather(2, &ti, false);
+        (ti, sf, g * g)
+    } else {
+        let ys_i = Tensor::linspace(0.0, (h - 1) as f64, g.min(h), opts).to_kind(Kind::Int64);
+        let xs_i = Tensor::linspace(0.0, (w - 1) as f64, g.min(w), opts).to_kind(Kind::Int64);
+        let mg = Tensor::meshgrid_indexing(&[ys_i, xs_i], "ij");
+        let ti = (&mg[0] * w + &mg[1])
+            .reshape([1, 1, -1])
+            .expand([b, c, -1], false)
+            .contiguous();
+        let pv = ti.size()[2];
+        let sf = fg_flat.gather(2, &ti, false);
+        (ti, sf, pv)
+    };
+    let m = c * p_per_view;
+
+    let nocs_flat = pred_nocs.reshape([b, c, 3, h * w]).permute([0, 1, 3, 2]);
+    let zrel_flat = pred_z_rel.reshape([b, c, h * w]);
+    let cn_flat = pred_conf_nocs.reshape([b, c, h * w]);
+    let cz_flat = pred_conf_z.reshape([b, c, h * w]);
+
+    let idx3 = top_idx.unsqueeze(-1).expand([b, c, p_per_view, 3], false);
+    let sel_nocs = nocs_flat.gather(2, &idx3, false);
+    let sel_zrel = zrel_flat.gather(2, &top_idx, false);
+    let sel_cn = cn_flat.gather(2, &top_idx, false);
+    let sel_cz = cz_flat.gather(2, &top_idx, false);
+
+    let ux_flat = xx.reshape([1, 1, h * w]).expand([b, c, h * w], false);
+    let uy_flat = yy.reshape([1, 1, h * w]).expand([b, c, h * w], false);
+    let u_px = ux_flat.gather(2, &top_idx, false) * res_f.narrow(2, 0, 1);
+    let v_px = uy_flat.gather(2, &top_idx, false) * res_f.narrow(2, 1, 1);
+    let pix = Tensor::stack(&[&u_px, &v_px, &Tensor::ones_like(&u_px)], -1);
+    let rays = pix.matmul(&k_inv.transpose(-1, -2));
+    let ray_uv = rays.narrow(-1, 0, 2);
+
+    let z_raw = d_ref.unsqueeze(-1) + &sel_zrel * rig.mesh_scale;
+    let z_min = (&near_f * 0.5).unsqueeze(-1);
+    let z_max = (&far_f * 1.5).unsqueeze(-1);
+    let z_abs = z_raw.maximum(&z_min).minimum(&z_max);
+    let p_cam = &rays * z_abs.unsqueeze(-1);
+
+    let r_w2c = w2c_f.narrow(-2, 0, 3).narrow(-1, 0, 3);
+    let t_w2c = w2c_f.narrow(-2, 0, 3).select(-1, 3);
+    let p_world = (&p_cam - t_w2c.unsqueeze(2)).matmul(&r_w2c);
+
+    let pred_rest_m =
+        (rig.mesh_center.view([1, 1, 1, 3]) + &sel_nocs * rig.mesh_scale).reshape([b, m, 3]);
+
+    let v_cnt = rig.vertices.size()[0];
+    let k_nn = cfg.knn_skin_k.min(v_cnt);
+    let mut dists_list = Vec::new();
+    let mut nn_idx_list = Vec::new();
+    let mut b_s = 0i64;
+    while b_s < b {
+        let b_e = (b_s + 16).min(b);
+        let nb = b_e - b_s;
+        let d_mat = Tensor::cdist(
+            &pred_rest_m.narrow(0, b_s, nb),
+            &rig.vertices.unsqueeze(0).expand([nb, v_cnt, 3], false),
+            2.0,
+            None,
+        );
+        let (dk, ik) = d_mat.topk(k_nn, -1, false, true);
+        dists_list.push(dk);
+        nn_idx_list.push(ik);
+        b_s = b_e;
+    }
+    let nn_dists = Tensor::cat(&dists_list, 0);
+    let nn_idx = Tensor::cat(&nn_idx_list, 0);
+
+    let min_dist = nn_dists.select(-1, 0);
+    let on_mesh = min_dist.le(cfg.max_rest_dist_ratio * rig.mesh_scale);
+    let valid = sel_fg.reshape([b, m]).logical_and(&on_mesh);
+
+    let inv_w_raw = (&nn_dists + 1e-4 * rig.mesh_scale).reciprocal();
+    let inv_w = &inv_w_raw / inv_w_raw.sum_dim_intlist([-1i64].as_slice(), true, None);
+    let nn_verts = rig
+        .vertices
+        .index_select(0, &nn_idx.reshape([-1]))
+        .reshape([b, m, k_nn, 3]);
+    let snapped_rest =
+        (&nn_verts * inv_w.unsqueeze(-1)).sum_dim_intlist([2i64].as_slice(), false, None);
+
+    let nearest_v = nn_idx.select(-1, 0).reshape([-1]);
+    let k_skin = rig.skin_indices.size()[1];
+    let skin_indices = rig
+        .skin_indices
+        .index_select(0, &nearest_v)
+        .reshape([b, m, k_skin]);
+    let skin_weights = rig
+        .skin_weights
+        .index_select(0, &nearest_v)
+        .reshape([b, m, k_skin]);
+
+    let valid_f = valid.to_kind(Kind::Float);
+    let valid_cnt = valid_f
+        .sum_dim_intlist([-1i64].as_slice(), true, None)
+        .clamp_min(1.0);
+    let w_n = sel_cn.reshape([b, m]) * &valid_f;
+    let w_z = (&sel_cn * &sel_cz).sqrt().reshape([b, m]) * &valid_f;
+    let w_n_mean =
+        (w_n.sum_dim_intlist([-1i64].as_slice(), true, None) / &valid_cnt).clamp_min(1e-4);
+    let w_z_mean =
+        (w_z.sum_dim_intlist([-1i64].as_slice(), true, None) / &valid_cnt).clamp_min(1e-4);
+    let weight_2d = (&w_n / w_n_mean).clamp(0.0, 4.0) * &valid_f;
+    let weight_3d = (&w_z / w_z_mean).clamp(0.0, 4.0) * &valid_f;
+
+    let cam_r = r_w2c
+        .unsqueeze(2)
+        .expand([b, c, p_per_view, 3, 3], false)
+        .reshape([b, m, 3, 3]);
+    let cam_t = t_w2c
+        .unsqueeze(2)
+        .expand([b, c, p_per_view, 3], false)
+        .reshape([b, m, 3]);
+    let view_idx = Tensor::arange(c, (Kind::Int64, dev))
+        .view([1, c, 1])
+        .expand([b, c, p_per_view], false)
+        .reshape([b, m]);
+    let f_ratio_xy = Tensor::stack(
+        &[
+            k_f.select(-2, 0).select(-1, 0) / res_f.select(-1, 0).clamp_min(1.0),
+            k_f.select(-2, 1).select(-1, 1) / res_f.select(-1, 1).clamp_min(1.0),
+        ],
+        -1,
+    ) / 1.25;
+    let ray_scale = f_ratio_xy
+        .unsqueeze(2)
+        .expand([b, c, p_per_view, 2], false)
+        .reshape([b, m, 2]);
+
+    Correspondences {
+        rest_points: snapped_rest,
+        skin_indices,
+        skin_weights,
+        target_3d: p_world.reshape([b, m, 3]),
+        ray_uv: ray_uv.reshape([b, m, 2]),
+        cam_r,
+        cam_t,
+        weight_3d,
+        weight_2d,
+        valid,
+        pred_fg: Some(pred_fg),
+        view_w2c: Some(w2c_f),
+        view_k: Some(k_f),
+        view_res: Some(res_f),
+        view_idx: Some(view_idx),
+        ray_scale: Some(ray_scale),
+    }
+}
+
+/// Fuse full-body `base` correspondences with higher-resolution local-ROI `detail` in ray space.
+pub fn merge_correspondences_roi(
+    base: &Correspondences,
+    detail: &Correspondences,
+    detail_ray_bounds: &Tensor, // [B, C, 4] (umin, umax, vmin, vmax)
+    detail_active: &Tensor,     // [B, C] bool
+    detail_weight_scale: f64,
+    inner_margin: f64,
+) -> Result<Correspondences, String> {
+    let _ng = tch::no_grad_guard();
+    let b = base.rest_points.size()[0];
+    let dev = base.rest_points.device();
+    let b_vidx = base
+        .view_idx
+        .as_ref()
+        .ok_or("merge_correspondences_roi requires view_idx on base")?;
+    let d_vidx = detail
+        .view_idx
+        .as_ref()
+        .ok_or("merge_correspondences_roi requires view_idx on detail")?;
+
+    let u0 = detail_ray_bounds.select(-1, 0);
+    let u1 = detail_ray_bounds.select(-1, 1);
+    let v0 = detail_ray_bounds.select(-1, 2);
+    let v1 = detail_ray_bounds.select(-1, 3);
+    let du = (&u1 - &u0) * inner_margin;
+    let dv = (&v1 - &v0) * inner_margin;
+    let u_lo = &u0 + &du;
+    let u_hi = &u1 - &du;
+    let v_lo = &v0 + &dv;
+    let v_hi = &v1 - &dv;
+
+    let in_roi = |corr: &Correspondences, vidx: &Tensor| -> (Tensor, Tensor) {
+        let act = detail_active.gather(1, vidx, false);
+        let ul = u_lo.gather(1, vidx, false);
+        let uh = u_hi.gather(1, vidx, false);
+        let vl = v_lo.gather(1, vidx, false);
+        let vh = v_hi.gather(1, vidx, false);
+        let u = corr.ray_uv.select(-1, 0);
+        let v = corr.ray_uv.select(-1, 1);
+        let inside = u
+            .ge_tensor(&ul)
+            .logical_and(&u.le_tensor(&uh))
+            .logical_and(&v.ge_tensor(&vl))
+            .logical_and(&v.le_tensor(&vh));
+        (act, inside)
+    };
+    let (b_act, b_in) = in_roi(base, b_vidx);
+    let (d_act, d_in) = in_roi(detail, d_vidx);
+
+    let base_keep = base
+        .valid
+        .logical_and(&b_act.logical_and(&b_in).logical_not());
+    let det_keep = detail.valid.logical_and(&d_act).logical_and(&d_in);
+
+    let cat_valid = Tensor::cat(&[&base_keep, &det_keep], 1);
+    let cat_rest = Tensor::cat(&[&base.rest_points, &detail.rest_points], 1);
+    let cat_si = Tensor::cat(&[&base.skin_indices, &detail.skin_indices], 1);
+    let cat_sw = Tensor::cat(&[&base.skin_weights, &detail.skin_weights], 1);
+    let cat_t3 = Tensor::cat(&[&base.target_3d, &detail.target_3d], 1);
+    let cat_uv = Tensor::cat(&[&base.ray_uv, &detail.ray_uv], 1);
+    let cat_r = Tensor::cat(&[&base.cam_r, &detail.cam_r], 1);
+    let cat_t = Tensor::cat(&[&base.cam_t, &detail.cam_t], 1);
+    let cat_w3 = Tensor::cat(
+        &[
+            &base.weight_3d * base_keep.to_kind(Kind::Float),
+            &detail.weight_3d * detail_weight_scale * det_keep.to_kind(Kind::Float),
+        ],
+        1,
+    );
+    let cat_w2 = Tensor::cat(
+        &[
+            &base.weight_2d * base_keep.to_kind(Kind::Float),
+            &detail.weight_2d * detail_weight_scale * det_keep.to_kind(Kind::Float),
+        ],
+        1,
+    );
+    let cat_vidx = Tensor::cat(&[b_vidx, d_vidx], 1);
+    let cat_rs = if let (Some(brs), Some(bk), Some(bres)) =
+        (&base.ray_scale, &base.view_k, &base.view_res)
+    {
+        let base_fr = Tensor::stack(
+            &[
+                bk.select(-2, 0).select(-1, 0) / bres.select(-1, 0).clamp_min(1.0),
+                bk.select(-2, 1).select(-1, 1) / bres.select(-1, 1).clamp_min(1.0),
+            ],
+            -1,
+        ) / 1.25;
+        let det_rs = base_fr.gather(1, &d_vidx.unsqueeze(-1).expand([-1, -1, 2], false), false);
+        Some(Tensor::cat(&[brs, &det_rs], 1))
+    } else if let (Some(brs), Some(drs)) = (&base.ray_scale, &detail.ray_scale) {
+        Some(Tensor::cat(&[brs, drs], 1))
+    } else {
+        None
+    };
+
+    let max_k = cat_valid
+        .sum_dim_intlist([1i64].as_slice(), false, None)
+        .max()
+        .int64_value(&[])
+        .max(1);
+    let k_skin = cat_si.size()[2];
+    let out_rest = Tensor::zeros([b, max_k, 3], (Kind::Float, dev));
+    let out_si = Tensor::zeros([b, max_k, k_skin], (Kind::Int64, dev));
+    let out_sw = Tensor::zeros([b, max_k, k_skin], (Kind::Float, dev));
+    let out_t3 = Tensor::zeros([b, max_k, 3], (Kind::Float, dev));
+    let out_uv = Tensor::zeros([b, max_k, 2], (Kind::Float, dev));
+    let out_r = Tensor::zeros([b, max_k, 3, 3], (Kind::Float, dev));
+    let out_t = Tensor::zeros([b, max_k, 3], (Kind::Float, dev));
+    let out_w3 = Tensor::zeros([b, max_k], (Kind::Float, dev));
+    let out_w2 = Tensor::zeros([b, max_k], (Kind::Float, dev));
+    let out_valid = Tensor::zeros([b, max_k], (Kind::Bool, dev));
+    let out_vidx = Tensor::zeros([b, max_k], (Kind::Int64, dev));
+    let out_rs = cat_rs
+        .as_ref()
+        .map(|_| Tensor::ones([b, max_k, 2], (Kind::Float, dev)));
+
+    for bi in 0..b {
+        let nz = cat_valid.select(0, bi).nonzero().squeeze_dim(-1);
+        let n = nz.size()[0];
+        if n == 0 {
+            continue;
+        }
+        let _ = out_rest
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_rest.select(0, bi).index_select(0, &nz));
+        let _ = out_si
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_si.select(0, bi).index_select(0, &nz));
+        let _ = out_sw
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_sw.select(0, bi).index_select(0, &nz));
+        let _ = out_t3
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_t3.select(0, bi).index_select(0, &nz));
+        let _ = out_uv
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_uv.select(0, bi).index_select(0, &nz));
+        let _ = out_r
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_r.select(0, bi).index_select(0, &nz));
+        let _ = out_t
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_t.select(0, bi).index_select(0, &nz));
+        let _ = out_w3
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_w3.select(0, bi).index_select(0, &nz));
+        let _ = out_w2
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_w2.select(0, bi).index_select(0, &nz));
+        let _ = out_valid.select(0, bi).narrow(0, 0, n).fill_(1);
+        let _ = out_vidx
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_vidx.select(0, bi).index_select(0, &nz));
+        if let (Some(ors), Some(crs)) = (out_rs.as_ref(), cat_rs.as_ref()) {
+            let _ = ors
+                .select(0, bi)
+                .narrow(0, 0, n)
+                .copy_(&crs.select(0, bi).index_select(0, &nz));
+        }
+    }
+
+    Ok(Correspondences {
+        rest_points: out_rest,
+        skin_indices: out_si,
+        skin_weights: out_sw,
+        target_3d: out_t3,
+        ray_uv: out_uv,
+        cam_r: out_r,
+        cam_t: out_t,
+        weight_3d: out_w3,
+        weight_2d: out_w2,
+        valid: out_valid,
+        pred_fg: base.pred_fg.as_ref().map(Tensor::shallow_clone),
+        view_w2c: base.view_w2c.as_ref().map(Tensor::shallow_clone),
+        view_k: base.view_k.as_ref().map(Tensor::shallow_clone),
+        view_res: base.view_res.as_ref().map(Tensor::shallow_clone),
+        view_idx: Some(out_vidx),
+        ray_scale: out_rs,
+    })
+}
+
+pub(super) fn is_mono_view(corr: &Correspondences) -> bool {
+    if let Some(p_fg) = &corr.pred_fg {
+        return p_fg.size()[1] == 1;
+    }
+    if let Some(vidx) = &corr.view_idx {
+        return vidx.max().int64_value(&[]) == 0;
+    }
+    true
+}
+
+pub(super) fn is_mono_centered(corr: &Correspondences, cfg: SolverConfig) -> bool {
+    cfg.mono_centered_depth && is_mono_view(corr)
+}
+
+pub(super) fn is_mono_ray_space(corr: &Correspondences, cfg: SolverConfig) -> bool {
+    cfg.mono_ray_space_2d && is_mono_view(corr)
+}
+
+/// Metric 3D ray-space normalization matching R8 nominal depth (`2.85*s`): exact zero `+Z` bias.
+pub fn ray_space_scale(corr: &Correspondences, inv_scale: f64) -> Tensor {
+    let inv_rlen = (corr
+        .ray_uv
+        .square()
+        .sum_dim_intlist([-1i64].as_slice(), true, None)
+        + 1.0)
+        .rsqrt();
+    inv_rlen * (inv_scale / 2.85)
+}
+
+/// Smooth telephoto / quasi-orthographic optical-axis anchor weight for `V == 1`.
+pub(super) fn mono_telephoto_depth_weight(corr: &Correspondences) -> Option<Tensor> {
+    if !is_mono_view(corr) {
+        return None;
+    }
+    let f_ratio = if let (Some(vk), Some(vres)) = (&corr.view_k, &corr.view_res) {
+        let fx = vk.select(1, 0).select(-2, 0).select(-1, 0)
+            / vres.select(1, 0).select(-1, 0).clamp_min(1.0);
+        let fy = vk.select(1, 0).select(-2, 1).select(-1, 1)
+            / vres.select(1, 0).select(-1, 1).clamp_min(1.0);
+        fx.maximum(&fy)
+    } else if let Some(rs) = &corr.ray_scale {
+        rs.select(1, 0)
+            .select(-1, 0)
+            .maximum(&rs.select(1, 0).select(-1, 1))
+            * 1.25
+    } else {
+        return None;
+    };
+    let excess = (f_ratio - 3.5).relu();
+    if excess.max().double_value(&[]) <= 0.0 {
+        return None;
+    }
+    Some((excess / 2.0).clamp_max(12.0).square() * 0.5)
+}
+
+/// Shift-invariant centroid-relative camera depth cost & IRLS weights for `V == 1`.
+pub(super) fn mono_centered_depth_eval(
+    p_cam: &Tensor,    // [B, M, 3]
+    z_target: &Tensor, // [B, M]
+    w3_base: &Tensor,  // [B, M]
+    inv_scale: f64,
+    h3_delta: f64,
+    global_weight: f64,
+    tele_global_weight: Option<&Tensor>,
+) -> (Tensor, Tensor, Tensor, Tensor, Tensor) {
+    let dz = (p_cam.select(-1, 2) - z_target) * inv_scale;
+    let w_sum0 = w3_base
+        .sum_dim_intlist([1i64].as_slice(), true, None)
+        .clamp_min(1e-6);
+    let dz_bar0 = (w3_base * &dz).sum_dim_intlist([1i64].as_slice(), true, None) / w_sum0;
+    let e_rel = (&dz - &dz_bar0).abs().clamp_min(1e-6);
+    let h_rel =
+        Tensor::ones_like(&e_rel).where_self(&e_rel.le(h3_delta), &(e_rel.reciprocal() * h3_delta));
+    let w_rel = w3_base * h_rel;
+    let w_rel_sum = w_rel
+        .sum_dim_intlist([1i64].as_slice(), true, None)
+        .clamp_min(1e-6);
+    let dz_bar = (&w_rel * &dz).sum_dim_intlist([1i64].as_slice(), true, None) / &w_rel_sum;
+    let rz_rel = &dz - &dz_bar;
+
+    let mut cost =
+        0.5 * (&w_rel * rz_rel.square()).sum_dim_intlist([-1i64].as_slice(), false, None);
+    let dz_b0 = dz_bar.select(-1, 0);
+    let mut w_glob = if global_weight > 0.0 {
+        let eg = dz_b0.abs().clamp_min(1e-6);
+        let hg = Tensor::ones_like(&eg).where_self(&eg.le(h3_delta), &(eg.reciprocal() * h3_delta));
+        let wg = w_rel_sum.select(-1, 0) * global_weight * hg;
+        cost = cost + 0.5 * &wg * dz_b0.square();
+        wg
+    } else {
+        Tensor::zeros_like(&cost)
+    };
+    if let Some(tw) = tele_global_weight {
+        let wt = w_rel_sum.select(-1, 0) * tw;
+        cost = cost + 0.5 * &wt * dz_b0.square();
+        w_glob = w_glob + wt;
+    }
+    (cost, rz_rel, w_rel, dz_bar, w_glob)
+}

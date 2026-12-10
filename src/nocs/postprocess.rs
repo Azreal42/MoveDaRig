@@ -122,10 +122,7 @@ pub fn find_seamless_loop(
         };
     }
 
-    let best_e = cands
-        .iter()
-        .map(|c| c.0)
-        .fold(f64::INFINITY, f64::min);
+    let best_e = cands.iter().map(|c| c.0).fold(f64::INFINITY, f64::min);
     let thresh = best_e * 1.15 + 0.05;
     let mut chosen = cands[0];
     let mut has_chosen = false;
@@ -168,15 +165,28 @@ pub fn make_seamless_loop(
     let g_end = global_rot.select(0, end_idx);
     let t_end = global_trans.select(0, end_idx);
 
-    let alpha = Tensor::linspace(0.0, 1.0, period_i + 1, (joint_rot.kind(), joint_rot.device()))
-        .narrow(0, 0, period_i); // [P]
+    let alpha = Tensor::linspace(
+        0.0,
+        1.0,
+        period_i + 1,
+        (joint_rot.kind(), joint_rot.device()),
+    )
+    .narrow(0, 0, period_i); // [P]
 
-    let dj = so3_log(&j_end.transpose(-1, -2).matmul(&joint_rot.select(0, start_i))); // [J, 3]
+    let dj = so3_log(
+        &j_end
+            .transpose(-1, -2)
+            .matmul(&joint_rot.select(0, start_i)),
+    ); // [J, 3]
     let j_out = j_sub.matmul(&rodrigues_exp(
         &(alpha.unsqueeze(-1).unsqueeze(-1) * dj.unsqueeze(0)),
     ));
 
-    let dg = so3_log(&g_end.transpose(-1, -2).matmul(&global_rot.select(0, start_i))); // [3]
+    let dg = so3_log(
+        &g_end
+            .transpose(-1, -2)
+            .matmul(&global_rot.select(0, start_i)),
+    ); // [3]
     let g_out = g_sub.matmul(&rodrigues_exp(&(alpha.unsqueeze(-1) * dg.unsqueeze(0))));
 
     let dt = global_trans.select(0, start_i) - t_end; // [3]

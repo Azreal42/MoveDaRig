@@ -131,9 +131,7 @@ fn download_one(
         }
     }
 
-    let response = req
-        .call()
-        .map_err(|e| format!("GET {url} failed: {e}"))?;
+    let response = req.call().map_err(|e| format!("GET {url} failed: {e}"))?;
 
     let content_len: Option<u64> = response
         .headers()
@@ -143,12 +141,10 @@ fn download_one(
 
     let part_path = dst.with_extension(format!(
         "{}.part",
-        dst.extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("bin")
+        dst.extension().and_then(|s| s.to_str()).unwrap_or("bin")
     ));
-    let mut out = File::create(&part_path)
-        .map_err(|e| format!("create {}: {e}", part_path.display()))?;
+    let mut out =
+        File::create(&part_path).map_err(|e| format!("create {}: {e}", part_path.display()))?;
     let mut reader = response.into_body().into_reader();
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
@@ -204,13 +200,8 @@ fn download_one(
     if dst.exists() {
         let _ = std::fs::remove_file(&dst);
     }
-    std::fs::rename(&part_path, &dst).map_err(|e| {
-        format!(
-            "rename {} -> {}: {e}",
-            part_path.display(),
-            dst.display()
-        )
-    })?;
+    std::fs::rename(&part_path, &dst)
+        .map_err(|e| format!("rename {} -> {}: {e}", part_path.display(), dst.display()))?;
     println!(
         "[ok]    {} ({:.2} MB, sha256={}...)",
         dst.display(),

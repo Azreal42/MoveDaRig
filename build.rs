@@ -37,7 +37,10 @@ fn compile_ptx(
         if let Some(parent) = host.parent() {
             cmd.arg("-ccbin").arg(parent);
         }
-        if let Some(tool) = host.ancestors().find(|p| p.join("include/vector").is_file()) {
+        if let Some(tool) = host
+            .ancestors()
+            .find(|p| p.join("include/vector").is_file())
+        {
             cmd.env(
                 "INCLUDE",
                 format!(
@@ -71,7 +74,9 @@ fn compile_ptx(
 
     let ptx_bytes = std::fs::read(&ptx).expect("read compiled PTX");
     let mut header = String::with_capacity(ptx_bytes.len() * 4 + 128);
-    header.push_str(&format!("static const unsigned char {symbol}_bytes[] = {{\n"));
+    header.push_str(&format!(
+        "static const unsigned char {symbol}_bytes[] = {{\n"
+    ));
     for chunk in ptx_bytes.chunks(24) {
         for &b in chunk {
             use std::fmt::Write;
@@ -163,7 +168,10 @@ fn main() {
     if cfg!(windows) {
         if let Some(host) = &host_compiler {
             build.compiler(host);
-            if let Some(tool) = host.ancestors().find(|p| p.join("include/vector").is_file()) {
+            if let Some(tool) = host
+                .ancestors()
+                .find(|p| p.join("include/vector").is_file())
+            {
                 build.include(tool.join("include"));
             }
         }
