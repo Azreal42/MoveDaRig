@@ -8,10 +8,9 @@ use movedarig::{
         solver::SolverConfig,
         video::{
             DEFAULT_CASCADE_MIN_SOURCE_PX, DEFAULT_GOLDEN_IMG_SIZE, DEFAULT_GOLDEN_OUT_SIZE,
-            VideoInferConfig, apply_wsp_script_to_model, infer_paired_sequence,
-            load_motion_canonical, read_paired_frames, serialize_clip_predictions,
+            VideoInferConfig, infer_paired_sequence, load_motion_canonical, read_paired_frames,
+            serialize_clip_predictions,
         },
-        wsp::apply_wsp_to_checkpoint_file,
     },
 };
 use std::{
@@ -38,10 +37,8 @@ fn print_usage() {
                       [--monocular] [--monocular-view front|side]\n\
                       [--no-temporal] [--no-rts-smooth] [--no-auto-crop-zoom] [--no-local-roi]\n\
                       [--no-cascade] [--cascade-min-source-px 384] [--mono-cascade]\n\
-                      [--wsp-script FILE] [--jp-rot-weight F] [--jp-pos-weight F] [--mono-sil-weight F]\n\
-                      [--seamless-loop] [--extract-root-motion] [--fps 24.0] [--save-arrays]\n\n\
-           apply-wsp  Apply a deterministic Weight-Space Programming JSON edit script\n\
-                      --checkpoint FILE --script FILE --output FILE [--no-verify-sha256]"
+                      [--jp-rot-weight F] [--jp-pos-weight F] [--mono-sil-weight F]\n\
+                      [--seamless-loop] [--extract-root-motion] [--fps 24.0] [--save-arrays]"
     );
 }
 
@@ -87,45 +84,11 @@ fn cmd_download(args: &[String]) -> Result<(), String> {
     download_models(&repo, &revision, &dir, include_base, force)
 }
 
-fn cmd_apply_wsp(args: &[String]) -> Result<(), String> {
-    let mut checkpoint: Option<PathBuf> = None;
-    let mut script: Option<PathBuf> = None;
-    let mut output: Option<PathBuf> = None;
-    let mut verify_sha = true;
-
-    let mut i = 0;
-    while i < args.len() {
-        let flag = args[i].as_str();
-        match flag {
-            "--checkpoint" => checkpoint = Some(PathBuf::from(next_val(args, &mut i, flag)?)),
-            "--script" => script = Some(PathBuf::from(next_val(args, &mut i, flag)?)),
-            "--output" => output = Some(PathBuf::from(next_val(args, &mut i, flag)?)),
-            "--no-verify-sha256" => verify_sha = false,
-            "--help" | "-h" => {
-                print_usage();
-                return Ok(());
-            }
-            other => return Err(format!("Unknown apply-wsp option: {other}")),
-        }
-        i += 1;
-    }
-    let ckpt = checkpoint.ok_or("apply-wsp requires --checkpoint <path>")?;
-    let sc = script.ok_or("apply-wsp requires --script <path>")?;
-    let out = output.ok_or("apply-wsp requires --output <path>")?;
-    let rep = apply_wsp_to_checkpoint_file(&ckpt, &sc, &out, verify_sha)?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&rep).unwrap_or_else(|_| format!("{rep:?}"))
-    );
-    Ok(())
-}
-
 fn cmd_infer(args: &[String]) -> Result<(), String> {
     let mut checkpoint = PathBuf::from(DEFAULT_CHECKPOINT_PATH);
     let mut canonical: Option<PathBuf> = None;
     let mut manifest: Option<PathBuf> = None;
     let mut output: Option<PathBuf> = None;
-    let mut wsp_script: Option<PathBuf> = None;
     let mut backbone_dir: Option<String> = None;
     let mut vjepa_dir = DEFAULT_VJEPA_DIR.to_owned();
     let mut img_size = DEFAULT_GOLDEN_IMG_SIZE;
@@ -157,7 +120,6 @@ fn cmd_infer(args: &[String]) -> Result<(), String> {
             "--canonical" => canonical = Some(PathBuf::from(next_val(args, &mut i, flag)?)),
             "--manifest" => manifest = Some(PathBuf::from(next_val(args, &mut i, flag)?)),
             "--output" => output = Some(PathBuf::from(next_val(args, &mut i, flag)?)),
-            "--wsp-script" => wsp_script = Some(PathBuf::from(next_val(args, &mut i, flag)?)),
             "--backbone-dir" => backbone_dir = Some(next_val(args, &mut i, flag)?.to_owned()),
             "--vjepa-dir" => vjepa_dir = next_val(args, &mut i, flag)?.to_owned(),
             "--img-size" => img_size = parse_num(next_val(args, &mut i, flag)?, flag)?,
@@ -227,17 +189,6 @@ fn cmd_infer(args: &[String]) -> Result<(), String> {
     };
     let mut model = NocsPoseNet::from_safetensors(&checkpoint, m_cfg, device)?;
     model.eval();
-
-    if let Some(ref sc) = wsp_script {
-        let rep = apply_wsp_script_to_model(&mut model, sc, false)?;
-        eprintln!(
-            "[WSP] Applied {}: edited={} params ({:.5}%), sha={}...",
-            rep.script_name,
-            rep.edited_params,
-            rep.edited_fraction * 100.0,
-            &rep.result_sha256[..16.min(rep.result_sha256.len())]
-        );
-    }
 
     let has_jp = model.joint_prior.is_some();
     let solver_cfg = SolverConfig {
@@ -309,9 +260,8 @@ fn run() -> Result<(), String> {
     match args[0].as_str() {
         "download" => cmd_download(&args[1..]),
         "infer" => cmd_infer(&args[1..]),
-        "apply-wsp" => cmd_apply_wsp(&args[1..]),
         other => Err(format!(
-            "Unknown subcommand '{other}'. Expected: download, infer, or apply-wsp."
+            "Unknown subcommand '{other}'. Expected: download or infer."
         )),
     }
 }

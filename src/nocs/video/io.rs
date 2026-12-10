@@ -1,4 +1,4 @@
-//! Canonical asset loading, paired-frame manifest parsing, WSP application, and prediction JSON serialization.
+//! Canonical asset loading, paired-frame manifest parsing, and prediction JSON serialization.
 
 use super::super::{
     geometry::{
@@ -6,8 +6,6 @@ use super::super::{
         fill_canonical_patch_geometry, rasterize_front_nocs_depth,
     },
     io::{normalize_imagenet, open_zip_mem, read_npz_array},
-    model::NocsPoseNet,
-    wsp::{WspApplyReport, apply_wsp_script, load_wsp_script},
 };
 use super::{
     VIEWS,
@@ -422,20 +420,6 @@ pub fn read_paired_frames(
         "Manifest {} has neither 'frames' nor 'records'",
         manifest_path.display()
     ))
-}
-
-/// Apply a WSP JSON edit script directly onto a loaded `NocsPoseNet` in place.
-pub fn apply_wsp_script_to_model(
-    model: &mut NocsPoseNet,
-    script_path: &Path,
-    verify_base_sha256: bool,
-) -> Result<WspApplyReport, String> {
-    let script = load_wsp_script(script_path)?;
-    let base_sd = model.state_dict();
-    let (new_sd, report) = apply_wsp_script(&base_sd, &script, verify_base_sha256)?;
-    model.load_state_dict_from_map(&new_sd, "")?;
-    model.invalidate_caches();
-    Ok(report)
 }
 
 fn tensor_to_flat_f32(t: &Tensor) -> Vec<f32> {

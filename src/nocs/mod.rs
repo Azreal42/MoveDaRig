@@ -7,4 +7,3 @@ pub mod model;
 pub mod postprocess;
 pub mod solver;
 pub mod video;
-pub mod wsp;

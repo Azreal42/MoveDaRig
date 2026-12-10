@@ -21,7 +21,7 @@ pub use camera::{
 pub use cascade::bake_vertex_albedo_from_canonical;
 pub use crops::{compute_fg_crop_boxes, compute_local_roi_boxes};
 pub use io::{
-    CameraData, CanonTokens, FrameView, MotionCanonical, PairedFrame, apply_wsp_script_to_model,
-    load_motion_canonical, read_paired_frames, serialize_clip_predictions,
+    CameraData, CanonTokens, FrameView, MotionCanonical, PairedFrame, load_motion_canonical,
+    read_paired_frames, serialize_clip_predictions,
 };
 pub use pipeline::{CropZoomDiag, VideoInferConfig, VideoInferResult, infer_paired_sequence};

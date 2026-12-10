@@ -57,7 +57,7 @@ https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/mech_stomp_stereo.mp4
 2. **Dense Canonical Surface Correspondence (NOCS)**: 6 alternating multi-view Transformer blocks (`d = 384`) + 2 factorized 1D-RoPE temporal layers + DPT/FPN residual decoder predicting dense `128 × 128` NOCS coordinates, relative depth, foreground mask, and heteroscedastic uncertainty.
 3. **Analytical Batched GPU `so(3)` LM Solver**: Recovers exact rigid-bone FK/LBS trajectories (`≤ 0.002 mm` bone-length drift) with Pass-2 dynamic crop-zoom, Stage-2 render-and-refine stereo cascade, and FP64 constant-velocity + `SO(3)` manifold RTS smoothing.
 4. **Monocular Completion Prior (`P1–P4`)**: 4-layer `RigAgnosticJointPrior` (`12.33M`) co-trained end-to-end via 1-step Implicit Function Theorem (IFT) gradients through the converged LM solver for occluded limbs, single-view depth ambiguity, and telephoto/quasi-orthographic optical-axis stability.
-5. **Weight-Space Programming (WSP)**: Deterministic, zero-gradient mechanistic circuit editing (`391` parameters = `0.00088%` of weights via declarative JSON recipes, natively supported in Rust with `apply-wsp` / `--wsp-script`) isolating temporal background suppression and monosemantic halo-FP neurons without retraining.
+5. **Weight-Space Programming (WSP)**: Deterministic, zero-gradient mechanistic circuit editing (`391` parameters = `0.00088%` of weights via declarative JSON recipes, baked directly into the released checkpoint) isolating temporal background suppression and monosemantic halo-FP neurons without retraining.
 
 ### Blind One-Shot Test Results (352 Unseen Rigs, 5,632 Poses)
 

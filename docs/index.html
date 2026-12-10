@@ -1195,7 +1195,7 @@
       <div class="space-y-2">
         <h2 class="text-lg font-bold tracking-tight">6. Weight-Space Programming (WSP): Deterministic Circuit Editing</h2>
         <p class="text-sm paper-prose text-[var(--muted-foreground)]">
-          Instead of launching expensive retraining cycles or black-box LoRA searches whenever a systematic perception artifact appears at inference time, MoveDaRig incorporates <strong>Weight-Space Programming (WSP)</strong> — a strictly deterministic, zero-gradient mechanistic workflow that reads internal layer activations, isolates localized functional circuits, applies declarative JSON tensor edits (supported natively via <code>movedarig apply-wsp</code> / <code>--wsp-script</code>), and accepts or reverts each hypothesis against strict unseen validation guards.
+          Instead of launching expensive retraining cycles or black-box LoRA searches whenever a systematic perception artifact appears at inference time, MoveDaRig incorporates <strong>Weight-Space Programming (WSP)</strong> — a strictly deterministic, zero-gradient mechanistic workflow that reads internal layer activations, isolates localized functional circuits, applies declarative JSON tensor edits (baked directly into the released checkpoint), and accepts or reverts each hypothesis against strict unseen validation guards.
         </p>
       </div>
 
