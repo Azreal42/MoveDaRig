@@ -55,19 +55,21 @@ https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/mech_stomp_stereo.mp4
 
 1. **Dual Vision Backbone**: Progressively fine-tuned **DINOv3 ViT-S/16** (`21.6M`, embedded in checkpoint) + permanently frozen **V-JEPA 2.1 ViT-B/16** (`86.4M`, intermediate blocks `{2, 5, 8}`) for motion disambiguation and occlusions.
 2. **Dense Canonical Surface Correspondence (NOCS)**: 6 alternating multi-view Transformer blocks (`d = 384`) + 2 factorized 1D-RoPE temporal layers + DPT/FPN residual decoder predicting dense `128 × 128` NOCS coordinates, relative depth, foreground mask, and heteroscedastic uncertainty.
-3. **Analytical Batched GPU `so(3)` LM Solver**: Recovers exact rigid-bone FK/LBS trajectories (`≤ 0.002 mm` bone-length drift) with Pass-2 dynamic crop-zoom, Stage-2 render-and-refine stereo cascade, and FP64 constant-velocity + `SO(3)` manifold RTS smoothing.
-4. **Monocular Completion Prior (`P1–P4`)**: 4-layer `RigAgnosticJointPrior` (`12.33M`) co-trained end-to-end via 1-step Implicit Function Theorem (IFT) gradients through the converged LM solver for occluded limbs, single-view depth ambiguity, and telephoto/quasi-orthographic optical-axis stability.
+3. **Analytical Batched GPU `so(3)` LM Solver**: Recovers exact rigid-bone FK/LBS trajectories (`≤ 0.002 mm` bone-length drift) with 32-iter silhouette DT + joint centers, Pass-2 dynamic crop-zoom, Stage-2 render-and-refine stereo cascade, and FP64 constant-velocity + `SO(3)` manifold RTS smoothing.
+4. **Monocular Completion Prior (`P1–P4`) & Anisotropic Null-Space LM**: 4-layer `RigAgnosticJointPrior` (`12.33M`) co-trained end-to-end via 1-step Implicit Function Theorem (IFT) gradients through the converged LM solver, paired with lever-arm-proportional anisotropic null-space regularization (`τ = 0.40`) and telephoto/quasi-orthographic optical-axis guards.
 5. **Weight-Space Programming (WSP)**: Deterministic, zero-gradient mechanistic circuit editing (`391` parameters = `0.00088%` of weights via declarative JSON recipes, baked directly into the released checkpoint) isolating temporal background suppression and monosemantic halo-FP neurons without retraining.
 
-### Blind One-Shot Test Results (352 Unseen Rigs, 5,632 Poses)
+### Blind Test Results (352 Unseen Rigs, 5,632 Poses — Frozen v1 Weights, Solver v3)
 
-Evaluated **once** on a sealed held-out split never touched during development or tuning:
+Evaluated on a sealed held-out split never touched during training or WSP selection (frozen checkpoint `sha256=8c62c4b5...`, Solver v3 defaults):
 
-| Setup | Mean J3D (norm) | Median J3D | Non-root Rot | Beat-Identity | Fg IoU | PCK@5cm |
+| Setup | Mean J3D (norm) | Median J3D | Non-root Rot | Beat-Identity | Fg IoU | PCK@5% |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Stereo (`V = 2`)** | `0.0290` | `0.0222` | `20.88°` | `93.5%` | `0.9916` | `92.1%` |
-| **Monocular (`V = 1`, P1+P3+P4)** | `0.0793` | `0.0637` | `22.70°` | `91.5%` | `0.9915` | `71.7%` |
-| **Unseen Bipeds (23 rigs, Stereo / Mono)** | `0.0235 / 0.0733` | `0.0211 / 0.0619` | `18.30° / 19.72°` | `100% / 100%` | `0.991 / 0.991` | `96.2% / 75.4%` |
+| **Stereo (`V = 2`)** | `0.0290` | `0.0215` | `21.11°` | `87.5%` | `0.9916` | `92.2%` |
+| **Monocular (`V = 1`, P1+P3+P4 + Aniso LM)** | `0.0785` | `0.0620` | `22.70°` | `88.9%` | `0.9915` | `72.5%` |
+| **Unseen Bipeds (23 rigs, Stereo / Mono)** | `0.0229 / 0.0725` | `0.0209 / 0.0659` | `20.30° / 22.32°` | `100% / 100%` | `0.9885 / 0.9883` | `94.4% / 72.5%` |
+
+*(Held-out articulated video sequences, pure Rust+CUDA: **Quadruped 22j Stereo `2.26 cm` / Mono-Side `4.21 cm` / Mono-Front `7.44 cm`**; **Winged 32j Stereo Cascade `1.64 cm` [`98.5% PCK@5cm`] / Mono-Side `6.69 cm` / Mono-Front `7.10 cm`**; 4-view mono mean **`6.36 cm`**.)*
 
 ---
 

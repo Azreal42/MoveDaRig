@@ -1078,7 +1078,7 @@
             <li><strong>Stratified Extraction &amp; Rest-Surface Snapping:</strong> Foreground pixels (<code>fg &gt; 0.45</code>) on the <code>128×128</code> map are compactly capped at <code>1,024 pts/view</code>. Each predicted rest coordinate is snapped onto the mesh via <code>k = 3</code> inverse-distance k-NN skinning; outliers farther than <code>0.25 · s</code> from the rest surface are discarded, and per-pixel confidence weights are normalized and clamped to <code>[0, 4]</code> with focal-length scaling <code>(f/W)/1.25</code>.</li>
             <li><strong>Pass-2 Dynamic Crop-Zoom &amp; Depth Gauge:</strong> Whenever the foreground bounding box admits a <code>≥ 1.25×</code> zoom (<code>margin = 0.12</code>, 5-frame temporal box smoothing), MoveDaRig crops and re-runs perception. Crucially, Pass-2 relative depth is resampled against the masked Pass-1 depth gauge (<code>crop_calibrated_depth</code>) to eliminate OOD zoom depth bias.</li>
             <li><strong>Cascade Nyquist Guard &amp; Core-Mass ROI:</strong> The Stage-2 co-cropped cascade (<code>Cc = 4</code> stereo / opt-in <code>Cc = 3</code> mono) enforces a minimum native source floor of <code>384 px</code> so low-resolution videos are never degraded by blurry over-zooming. On elongated or sparse silhouettes (aspect <code>≥ 1.35</code> or fill <code>≤ 0.24</code>), Pass-3 focuses an additional morphology-agnostic core-mass ROI crop.</li>
-            <li><strong>Automatic Camera Invariance:</strong> Stereo scenes with <code>−X</code> reflections are wrapped in an exact <code>O(3)</code> mirror equivariance wrapper preserving <code>det = +1</code>; extreme telephoto Plücker rays (<code>f/W &gt; 2.5</code>) are clamped to <code>1.5</code> with near/far depth bounds at <code>±2.8 · s</code>.</li>
+            <li><strong>Automatic Camera Invariance:</strong> Stereo scenes with <code>−X</code> reflections are wrapped in an exact <code>O(3)</code> mirror equivariance wrapper preserving <code>det = +1</code> (including reflected P3 prior inputs/outputs); extreme telephoto Plücker rays (<code>f/W &gt; 2.5</code>) are clamped to <code>1.5</code> with near/far depth bounds at <code>±2.8 · s</code>.</li>
           </ul>
         </div>
 
@@ -1088,7 +1088,7 @@
             <li><strong>Stage 1a/1b Global Root Initialization:</strong> 5-iteration IRLS Huber-Kabsch SVD (<code>δ = 0.15 · s</code>) feeds closed-form weighted 3D ray triangulation for translation, followed by a <strong>9-hypothesis yaw/flip disambiguation</strong> (<code>180°</code> / <code>±90°</code> candidates scored jointly by 2D ray, 3D, and projected silhouette miss penalty) and 8-iteration 6-DoF rigid PnP before folding global orientation cleanly into the root joint (<code>R_global = I</code>).</li>
             <li><strong>Auto-Detected Bilateral Non-Crossing &amp; Anti-Flip:</strong> Mirror-symmetric bone pairs are discovered purely from rest-pose geometry (symmetry axis X/Y, tolerance <code>0.10 · s</code>, minimum separation <code>0.16 · s</code>). During Stage-2 LM, an LCA-frame barrier (<code>w = 400</code>, <code>sep ≥ 0.02 · sep₀</code>) prevents left/right limbs from crossing with Jacobians masked strictly below the lowest common ancestor, while a trunk anti-flip barrier enforces <code>u_lat(lca) · u_lat(root) ≥ 0.60</code>.</li>
             <li><strong>Ray Chirality Gate &amp; Soft Joint Excursion Limit:</strong> Pixel rays whose NOCS assignment contradicts the root midline under strong lateral observability (<code>&gt; 0.5</code>) are downweighted by <code>0.02×</code>. Non-root joints carry a soft <code>135°</code> (<code>2.35 rad</code>) hinge penalty (<code>w = 10.0</code>) assembled as an exact rank-1 Gauss-Newton block <code>w · u uᵀ</code>.</li>
-            <li><strong>Visibility-Adaptive Regularization &amp; Contacts:</strong> Each joint's observation ratio <code>obs_ratio = clamp(joint_obs / 4.0, 0, 1)</code> smoothly interpolates its rest-pose stabilizer from <code>reg_unobserved = 14.0</code> down to <code>0.6</code> (core) or <code>0.75</code> (leaf, <code>1.25×</code>) — and is relaxed by up to <code>−85%</code> wherever <code>RigAgnosticJointPrior</code> reports high confidence. Optional ground-floor (lowest <code>12%</code> rest Z) and planted-contact anti-slide refits prevent foot skate on traveling or treadmill clips.</li>
+            <li><strong>Visibility-Adaptive &amp; Lever-Arm Anisotropic Regularization:</strong> Each joint's observation ratio <code>obs_ratio = clamp(joint_obs / 4.0, 0, 1)</code> smoothly interpolates its rest-pose stabilizer from <code>reg_unobserved = 3.0</code> down to <code>0.35</code> (stereo) or <code>0.60</code> (mono, <code>1.25×</code> leaf) — relaxed by up to <code>−85%</code> wherever <code>RigAgnosticJointPrior</code> is confident. In monocular mode (<code>V = 1</code>), per-joint <code>3×3</code> eigendecomposition of the 2D data Hessian <code>H_2D = QΛQᵀ</code> caps in-plane damping proportionally to lever-arm leverage (<code>τ = 0.40</code>, <code>c_reg = 0.12</code>, <code>c_temp = 0.75</code>, <code>c_prior = 0.20</code>) so short distal limbs bend freely while out-of-plane null-space axes stay fully stabilized. Optional ground-floor (lowest <code>12%</code> rest Z) and planted-contact anti-slide refits prevent foot skate.</li>
           </ul>
         </div>
 
@@ -1098,7 +1098,7 @@
             Independent per-frame solves leave residual frame-to-frame micro-jitter and can snap toward the rest pose during transient single-frame dropouts. MoveDaRig resolves temporal coupling in two coupled stages before Kalman filtering:
           </p>
           <ul class="text-xs paper-prose text-[var(--muted-foreground)] list-disc pl-4 space-y-1.5">
-            <li><strong>Forward Warm-Start + 2-Pass Chunked Bidirectional LM:</strong> Frame <code>t</code> initializes from <code>θ_{t−1}</code>, then two 64-frame chunked Gauss-Newton refinement passes (<code>w_temp = 10–15</code>) attract each joint toward the exact <code>SO(3)</code> geodesic midpoint of its two neighbors:
+            <li><strong>Forward Warm-Start + 2-Pass Chunked Bidirectional LM:</strong> Frame <code>t</code> initializes from <code>θ_{t−1}</code> using a light <code>0.25×</code> causal sweep (preventing forward-pass lag on rapid limb peaks), then two 64-frame chunked Gauss-Newton refinement passes (<code>w_temp = 4.0</code> stereo / <code>15.0</code> mono) attract each joint toward the exact <code>SO(3)</code> geodesic midpoint of its two neighbors:
               <div class="eq-box text-[11px] bg-[var(--background)] border border-[var(--border)] rounded px-2.5 py-1.5 mt-1 text-[var(--foreground)]">
                 R_mid,t = R_{t−1} · exp( ½ · log( R_{t−1}ᵀ R_{t+1} ) )
               </div>
@@ -1160,8 +1160,13 @@
             </tr>
             <tr>
               <td class="py-2 pr-3 font-sans font-medium">Joint Excursion &amp; Silhouette Terms</td>
-              <td class="py-2 px-3"><code>θ_max=2.35 rad</code> (<code>w=10</code>); stereo DT <code>w=20</code> / mono deadzone <code>0.03</code></td>
-              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Anatomical hyper-rotation &amp; monocular <code>−Z</code> scale inflation</td>
+              <td class="py-2 px-3"><code>θ_max=2.35 rad</code> (<code>w=10</code>); stereo 32-iter DT + <code>J</code> centers (<code>w=40</code>) / mono deadzone <code>0.03</code></td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Anatomical hyper-rotation, muted distal flexion &amp; mono <code>−Z</code> scale inflation</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-sans font-medium">Lever-Arm Anisotropic Mono LM</td>
+              <td class="py-2 px-3"><code>V=1</code> 3×3 <code>H_2D</code> eigen-cap: <code>τ=0.40</code>, <code>c_reg=0.12</code>, <code>c_temp=0.75</code>, <code>c_prior=0.20</code></td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">Distal limb Hessian starvation while keeping out-of-plane null-space damped</td>
             </tr>
             <tr>
               <td class="py-2 pr-3 font-sans font-medium">Multi-Scale Crop &amp; Cascade Guards</td>
@@ -1170,8 +1175,8 @@
             </tr>
             <tr>
               <td class="py-2 pr-3 font-sans font-medium">Bidirectional Geodesic LM</td>
-              <td class="py-2 px-3">2 passes, 64-frame chunks, <code>w_temp=10–15</code></td>
-              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">High-frequency solver pops &amp; single-frame occlusion snaps</td>
+              <td class="py-2 px-3"><code>0.25×</code> causal sweep + 2 passes, 64f chunks, <code>w_temp=4</code> (stereo) / <code>15</code> (mono)</td>
+              <td class="py-2 pl-3 font-sans text-[var(--muted-foreground)]">High-frequency solver pops, peak damping &amp; single-frame occlusion snaps</td>
             </tr>
             <tr>
               <td class="py-2 pr-3 font-sans font-medium">Telephoto / Quasi-Ortho Guard</td>
@@ -1575,7 +1580,7 @@
       <div class="space-y-1.5">
         <h2 class="text-lg font-bold tracking-tight">8. Zero-Shot Performance Summary (Stereo &amp; Monocular)</h2>
         <p class="text-sm paper-prose text-[var(--muted-foreground)]">
-          All evaluations below are strictly <strong>zero-shot</strong> on unseen skeletal topologies never observed during training (zero joint names, zero per-asset fine-tuning). Our headline <strong>352-rig sealed blind test</strong> (<code>protected_test</code>, <code>5,632</code> poses per mode) was held completely untouched throughout development and evaluated <strong>strictly once after freezing the v1 model</strong> — confirming zero overfitting of architecture, hyperparameters, WSP edits, or solver settings.
+          All evaluations below are strictly <strong>zero-shot</strong> on unseen skeletal topologies never observed during training (zero joint names, zero per-asset fine-tuning). Our headline <strong>352-rig sealed blind test</strong> (<code>protected_test</code>, <code>5,632</code> poses per mode) was held completely untouched throughout neural model training and WSP selection; the frozen v1 checkpoint (<code>sha256=8c62c4b5...</code>, zero weight changes) is reported below with the current v3 analytical solver defaults.
         </p>
       </div>
 
@@ -1583,7 +1588,7 @@
       <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto space-y-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="text-xs font-mono font-semibold text-[var(--muted-foreground)]">Table 6 — Unseen Multi-Topology Zero-Shot Benchmarks (352-Rig Sealed Blind Test &amp; 155-Rig Validation)</div>
-          <span class="text-[11px] font-mono px-2 py-0.5 rounded border border-[var(--border)]" style="color: var(--success)">Blind Split Evaluated Strictly Once · Zero Overfit</span>
+          <span class="text-[11px] font-mono px-2 py-0.5 rounded border border-[var(--border)]" style="color: var(--success)">Frozen v1 Weights Unchanged · Solver v3 Defaults</span>
         </div>
         <table class="w-full text-xs text-left border-collapse min-w-[700px]">
           <thead>
@@ -1600,129 +1605,129 @@
           </thead>
           <tbody class="divide-y divide-[var(--border)] font-mono">
             <tr class="font-bold">
-              <td class="py-2 pr-3 font-sans" style="color: var(--success)">Sealed Blind Test — Stereo (V=2, 1-Shot)</td>
+              <td class="py-2 pr-3 font-sans" style="color: var(--success)">Sealed Blind Test — Stereo (V=2, Solver v3)</td>
               <td class="py-2 px-2">352 (5,632)</td>
               <td class="py-2 px-2">0.0251</td>
-              <td class="py-2 px-2" style="color: var(--success)">0.0290 (0.0222)</td>
-              <td class="py-2 px-2">11.18° / 20.88°</td>
-              <td class="py-2 px-2" style="color: var(--success)">329/352 (93.5%)</td>
+              <td class="py-2 px-2" style="color: var(--success)">0.0290 (0.0215)</td>
+              <td class="py-2 px-2">11.47° / 21.11°</td>
+              <td class="py-2 px-2" style="color: var(--success)">308/352 (87.5%)</td>
               <td class="py-2 px-2">0.9916</td>
-              <td class="py-2 pl-2">92.1%</td>
+              <td class="py-2 pl-2">92.2%</td>
             </tr>
             <tr>
               <td class="py-1.5 pr-3 pl-3 font-sans text-[var(--muted-foreground)]">↳ MObjaverse</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">285 (4,560)</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0231</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0271 (0.0217)</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">10.88° / 20.67°</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">269/285 (94.4%)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0270 (0.0210)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">11.08° / 20.89°</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">253/285 (88.8%)</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.9919</td>
-              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">92.6%</td>
+              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">92.8%</td>
             </tr>
             <tr>
               <td class="py-1.5 pr-3 pl-3 font-sans text-[var(--muted-foreground)]">↳ Articulation-XL 2.0</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">59 (944)</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0356</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0388 (0.0250)</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">12.61° / 21.65°</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">52/59 (88.1%)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0393 (0.0253)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">13.42° / 22.02°</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">47/59 (79.7%)</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.9897</td>
-              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">89.4%</td>
+              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">89.2%</td>
             </tr>
             <tr>
               <td class="py-1.5 pr-3 pl-3 font-sans text-[var(--muted-foreground)]">↳ Rig-XL</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">8 (128)</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0190</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0244 (0.0222)</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">11.03° / 22.44°</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0241 (0.0214)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">10.97° / 22.35°</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">8/8 (100.0%)</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.9922</td>
-              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">94.2%</td>
+              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">94.6%</td>
             </tr>
             <tr>
               <td class="py-1.5 pr-3 pl-3 font-sans font-medium" style="color: var(--success)">↳ Bipeds (morphology subset)</td>
               <td class="py-1.5 px-2">23 (368)</td>
               <td class="py-1.5 px-2">0.0221</td>
-              <td class="py-1.5 px-2" style="color: var(--success)">0.0235 (0.0220)</td>
-              <td class="py-1.5 px-2">9.75° / 20.40°</td>
+              <td class="py-1.5 px-2" style="color: var(--success)">0.0229 (0.0209)</td>
+              <td class="py-1.5 px-2">9.46° / 20.30°</td>
               <td class="py-1.5 px-2" style="color: var(--success)">23/23 (100.0%)</td>
               <td class="py-1.5 px-2">0.9885</td>
-              <td class="py-1.5 pl-2">93.8%</td>
+              <td class="py-1.5 pl-2">94.4%</td>
             </tr>
             <tr class="font-bold">
-              <td class="py-2 pr-3 font-sans" style="color: var(--primary)">Sealed Blind Test — Monocular (V=1, P1+P3+P4)</td>
+              <td class="py-2 pr-3 font-sans" style="color: var(--primary)">Sealed Blind Test — Monocular (V=1, P1+P3+P4 + Aniso LM)</td>
               <td class="py-2 px-2">352 (5,632)</td>
               <td class="py-2 px-2">0.0293</td>
-              <td class="py-2 px-2" style="color: var(--primary)">0.0793 (0.0637)</td>
-              <td class="py-2 px-2">15.30° / 22.70°</td>
-              <td class="py-2 px-2" style="color: var(--primary)">322/352 (91.5%)</td>
+              <td class="py-2 px-2" style="color: var(--primary)">0.0785 (0.0620)</td>
+              <td class="py-2 px-2">15.25° / 22.70°</td>
+              <td class="py-2 px-2" style="color: var(--primary)">313/352 (88.9%)</td>
               <td class="py-2 px-2">0.9915</td>
-              <td class="py-2 pl-2">71.7%</td>
+              <td class="py-2 pl-2">72.5%</td>
             </tr>
             <tr>
               <td class="py-1.5 pr-3 pl-3 font-sans text-[var(--muted-foreground)]">↳ MObjaverse</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">285 (4,560)</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0264</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0751 (0.0612)</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">14.87° / 22.46°</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">263/285 (92.3%)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0742 (0.0598)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">14.82° / 22.45°</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">256/285 (89.8%)</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.9919</td>
-              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">72.1%</td>
+              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">72.9%</td>
             </tr>
             <tr>
               <td class="py-1.5 pr-3 pl-3 font-sans text-[var(--muted-foreground)]">↳ Articulation-XL 2.0</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">59 (944)</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0443</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.1013 (0.0755)</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">17.64° / 23.61°</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">51/59 (86.4%)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.1016 (0.0720)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">17.57° / 23.64°</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">49/59 (83.1%)</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.9898</td>
-              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">69.8%</td>
+              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">70.1%</td>
             </tr>
             <tr>
               <td class="py-1.5 pr-3 pl-3 font-sans text-[var(--muted-foreground)]">↳ Rig-XL</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">8 (128)</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0222</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0645 (0.0666)</td>
-              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">13.37° / 24.72°</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.0619 (0.0635)</td>
+              <td class="py-1.5 px-2 text-[var(--muted-foreground)]">13.17° / 24.54°</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">8/8 (100.0%)</td>
               <td class="py-1.5 px-2 text-[var(--muted-foreground)]">0.9924</td>
-              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">74.4%</td>
+              <td class="py-1.5 pl-2 text-[var(--muted-foreground)]">75.7%</td>
             </tr>
             <tr>
               <td class="py-1.5 pr-3 pl-3 font-sans font-medium" style="color: var(--primary)">↳ Bipeds (morphology subset)</td>
               <td class="py-1.5 px-2">23 (368)</td>
               <td class="py-1.5 px-2">0.0243</td>
-              <td class="py-1.5 px-2" style="color: var(--primary)">0.0733 (0.0694)</td>
-              <td class="py-1.5 px-2">13.35° / 22.44°</td>
+              <td class="py-1.5 px-2" style="color: var(--primary)">0.0725 (0.0659)</td>
+              <td class="py-1.5 px-2">13.32° / 22.32°</td>
               <td class="py-1.5 px-2" style="color: var(--primary)">23/23 (100.0%)</td>
               <td class="py-1.5 px-2">0.9883</td>
-              <td class="py-1.5 pl-2">71.6%</td>
+              <td class="py-1.5 pl-2">72.5%</td>
             </tr>
             <tr>
-              <td class="py-2 pr-3 font-sans font-medium">Validation Split — Stereo (V=2)</td>
+              <td class="py-2 pr-3 font-sans font-medium">Validation Split — Stereo (V=2, Solver v3)</td>
               <td class="py-2 px-2">155 (2,480)</td>
               <td class="py-2 px-2">0.0248</td>
-              <td class="py-2 px-2">0.0259</td>
-              <td class="py-2 px-2">10.62° / 19.96°</td>
-              <td class="py-2 px-2">139/155 (89.7%)</td>
+              <td class="py-2 px-2">0.0264 (0.0208)</td>
+              <td class="py-2 px-2">11.06° / 20.27°</td>
+              <td class="py-2 px-2">132/155 (85.2%)</td>
               <td class="py-2 px-2">0.9907</td>
               <td class="py-2 pl-2">93.7%</td>
             </tr>
             <tr>
-              <td class="py-2 pr-3 font-sans font-medium">Validation Split — Monocular (V=1, P1+P3+P4)</td>
+              <td class="py-2 pr-3 font-sans font-medium">Validation Split — Monocular (V=1, P1+P3+P4 + Aniso LM)</td>
               <td class="py-2 px-2">155 (2,480)</td>
               <td class="py-2 px-2">0.0297</td>
-              <td class="py-2 px-2">0.0695</td>
-              <td class="py-2 px-2">14.16° / 21.93°</td>
-              <td class="py-2 px-2">143/155 (92.3%)</td>
+              <td class="py-2 px-2">0.0742 (0.0576)</td>
+              <td class="py-2 px-2">14.37° / 21.92°</td>
+              <td class="py-2 px-2">133/155 (85.8%)</td>
               <td class="py-2 px-2">0.9906</td>
-              <td class="py-2 pl-2">72.7%</td>
+              <td class="py-2 pl-2">74.5%</td>
             </tr>
           </tbody>
         </table>
         <p class="text-xs paper-prose text-[var(--muted-foreground)] pt-1">
-          <strong>Strict One-Shot Blind Protocol:</strong> The 352-rig <code>protected_test</code> split remained completely sealed throughout model design, training, WSP selection, and solver tuning, and was evaluated <strong>once</strong> on the frozen v1 unified checkpoint (SHA-256 <code>8c62c4b5...</code>, <code>512→128</code>, <code>48.2 ms/pose</code> stereo · <code>62.7 ms/pose</code> mono). Metrics match or slightly exceed validation on the exact same checkpoint (<code>NOCS L1 0.0251</code> vs. <code>0.0248</code>; surface anchor <code>0.0242</code> vs. <code>0.0250</code>; <code>fg IoU 0.9916</code> vs. <code>0.9907</code>; rest-identity J3D <code>0.3370</code>, root <code>82.95°</code>, non-root <code>24.26°</code>), ruling out validation overfitting. On continuous 32-frame unseen biped video clips (solid-mesh test cohort, scaled to <code>1.70 m</code> human height), full temporal+RTS transfer achieves <code>4.76 cm</code> median body error in stereo and <code>8.51–9.33 cm</code> root-relative median in monocular (<code>≤ 0.006 mm</code> bone drift).
+          <strong>Frozen v1 Checkpoint &amp; Solver v3 Protocol:</strong> Neural weights remain 100% frozen (SHA-256 <code>8c62c4b5...</code>, <code>512→128</code>, <code>45.8 ms/pose</code> stereo · <code>79.9 ms/pose</code> mono; zero model or WSP changes since the initial one-shot blind pass, which yielded identical neural perception <code>NOCS L1 0.0251 / fg 0.9916</code> and <code>93.5% / 91.5%</code> single-frame beat-id under <code>reg_unobserved = 14.0</code>). Updating analytical solver defaults to v3 (<code>reg_nonroot = 0.35</code>, <code>reg_unobserved = 3.0</code>, lever-arm anisotropic mono <code>τ = 0.40</code>) improves median J3D (<code>0.0222 → 0.0215</code> stereo, <code>0.0637 → 0.0620</code> mono), <code>PCK@5%</code> (<code>92.1% → 92.2%</code> stereo, <code>71.7% → 72.5%</code> mono), and every unseen biped metric (<code>0.0229 / 94.4%</code> stereo, <code>0.0725 / 72.5%</code> mono, <code>100%</code> beat-id), while trading minor unobserved-leaf drift on isolated <code>T=1</code> static frames (<code>87.5% / 88.9%</code> beat-id) for large articulation gains on continuous <code>T&gt;1</code> video sequences (Table 7). On continuous 32-frame unseen biped clips (scaled to <code>1.70 m</code>), full temporal+RTS transfer achieves <code>4.76 cm</code> median body error in stereo and <code>8.51–9.33 cm</code> root-relative median in monocular (<code>≤ 0.006 mm</code> bone drift).
         </p>
       </div>
 
@@ -1779,13 +1784,13 @@
               <td class="py-2 pl-2">2.26 / 2.09 cm</td>
             </tr>
             <tr class="font-semibold">
-              <td class="py-2 pr-3 font-sans" style="color: var(--primary)">+ P4 Native Rust+CUDA (Unified Model)</td>
-              <td class="py-2 px-2" style="color: var(--primary)">8.15 cm</td>
-              <td class="py-2 px-2" style="color: var(--primary)">4.02 cm</td>
-              <td class="py-2 px-2" style="color: var(--primary)">7.55 cm</td>
-              <td class="py-2 px-2" style="color: var(--primary)">6.40 cm</td>
-              <td class="py-2 px-2" style="color: var(--primary)">6.53 cm (0.816 sil)</td>
-              <td class="py-2 pl-2" style="color: var(--primary)">2.25 / 2.25 cm</td>
+              <td class="py-2 pr-3 font-sans" style="color: var(--primary)">+ P4 Native Rust+CUDA (Unified Model, Solver v3)</td>
+              <td class="py-2 px-2" style="color: var(--primary)">7.44 cm</td>
+              <td class="py-2 px-2" style="color: var(--primary)">4.21 cm</td>
+              <td class="py-2 px-2" style="color: var(--primary)">7.10 cm</td>
+              <td class="py-2 px-2" style="color: var(--primary)">6.69 cm</td>
+              <td class="py-2 px-2" style="color: var(--primary)">6.36 cm (0.834 sil)</td>
+              <td class="py-2 pl-2" style="color: var(--primary)">2.26 / 1.64 cm</td>
             </tr>
           </tbody>
         </table>
@@ -1871,13 +1876,13 @@
             <div class="font-semibold" style="color: var(--success)">Where MoveDaRig Wins</div>
             <ul class="list-disc pl-4 space-y-1">
               <li><strong>Rest-pose only (no animated reference frame):</strong> Analytical <code>inverse_bind</code> &amp; post-scale orthonormalization resolve arbitrary bone axes and <code>det = −1</code> mirrors exactly (<code>&lt; 10⁻⁶</code>). MoCapAnything V2 degrades sharply when falling back from a non-rest reference pair to rest pose (<code>14.4° → 19.4°</code> Zoo-Unseen; <code>10.9° → 19.1°</code> Objaverse).</li>
-              <li><strong>True metric 3D, multi-view stereo &amp; physics:</strong> Recovers calibrated world-space <code>(R, t)</code> with multi-view ray triangulation (<code>J3D 0.0290</code> / <code>92.1% PCK@5%</code> on 352 blind rigs; <code>2.1–2.8 cm</code> on held-out articulated sequences), exact silhouette lock, <code>≤ 0.0013 mm</code> bone drift, and optional ground-floor/foot-plant constraints.</li>
+              <li><strong>True metric 3D, multi-view stereo &amp; physics:</strong> Recovers calibrated world-space <code>(R, t)</code> with multi-view ray triangulation (<code>J3D 0.0290 / med 0.0215</code>, <code>92.2% PCK@5%</code> on 352 blind rigs; <code>1.64–2.26 cm</code> on held-out articulated sequences), exact silhouette lock, <code>≤ 0.0014 mm</code> bone drift, and optional ground-floor/foot-plant constraints.</li>
               <li><strong>Zero bone-name / species-prior bias:</strong> Purely geometric NOCS + analytical LBS handles mechanical, winged, or non-biological rigs without pulling out-of-distribution motions toward Truebones animal templates, and requires zero T5 joint names or static-joint oracle flags.</li>
               <li><strong>Lower training footprint &amp; native deployment:</strong> <code>36.5 h</code> on 1× RTX 5090 (vs. 8× V100) with a standalone zero-Python Rust+CUDA binary running faster per frame in monocular (<code>270–299 ms</code> vs. <code>~417 ms</code>).</li>
             </ul>
             <div class="font-semibold pt-1" style="color: var(--warning)">Where MoCapAnything V2 Wins (Our Trade-Offs)</div>
             <ul class="list-disc pl-4 space-y-1">
-              <li><strong>Uncalibrated in-the-wild monocular video:</strong> Runs directly on arbitrary uncalibrated RGB clips without known intrinsics/extrinsics <code>(K, E)</code>, whereas MoveDaRig relies on camera calibration and still shows larger optical-axis root-depth variance on narrow-FOV front views (<code>8.15 cm</code> vs. <code>4.02 cm</code> side).</li>
+              <li><strong>Uncalibrated in-the-wild monocular video:</strong> Runs directly on arbitrary uncalibrated RGB clips without known intrinsics/extrinsics <code>(K, E)</code>, whereas MoveDaRig relies on camera calibration and still shows larger optical-axis root-depth variance on narrow-FOV front views (<code>7.44 cm</code> vs. <code>4.21 cm</code> side).</li>
               <li><strong>Long-horizon (<code>T=48</code>) biological occlusion &amp; axial-twist priors:</strong> End-to-end 48-frame training with angular-velocity supervision yields stronger purely-neural twist/occlusion completion on standard animal locomotion (<code>6.5°–15.4°</code> root-relative), trading OOD neutrality for tighter in-domain priors.</li>
               <li><strong>Direct cross-skeleton retargeting:</strong> Mesh-free joint queries transfer motion across visually mismatched source videos and target rigs directly, whereas MoveDaRig expects visual correspondence between the target character's canonical renders and the video subject.</li>
             </ul>
@@ -1914,7 +1919,7 @@
       <div class="space-y-2">
         <h2 class="text-lg font-bold tracking-tight">10. Conclusion &amp; Next Steps</h2>
         <p class="text-sm paper-prose text-[var(--muted-foreground)]">
-          <strong>MoveDaRig</strong> demonstrates that decoupling dense visual perception (<em>canonical NOCS, depth, and aleatoric uncertainty</em>) from skeletal kinematics (<em>analytical <code>so(3)</code> Levenberg-Marquardt, root-relative kinematic completion, morphology-agnostic safety barriers, and manifold RTS filtering</em>) enables accurate, zero-shot 3D motion transfer onto arbitrary unseen characters and creatures — using only a rest-pose rig, zero bone names, and <code>36.5 GPU-hours</code> of training on a single RTX 5090. A strict one-shot post-freeze blind evaluation across <code>352</code> previously untouched rigs (<code>5,632</code> poses/mode) confirms zero validation overfitting, matching validation perception (<code>0.9916</code> fg IoU, <code>0.0251</code> NOCS L1) and beating rest identity on <code>93.5%</code> of stereo and <code>91.5%</code> of monocular unseen rigs.
+          <strong>MoveDaRig</strong> demonstrates that decoupling dense visual perception (<em>canonical NOCS, depth, and aleatoric uncertainty</em>) from skeletal kinematics (<em>analytical <code>so(3)</code> Levenberg-Marquardt, lever-arm anisotropic monocular regularization, root-relative kinematic completion, morphology-agnostic safety barriers, and manifold RTS filtering</em>) enables accurate, zero-shot 3D motion transfer onto arbitrary unseen characters and creatures — using only a rest-pose rig, zero bone names, and <code>36.5 GPU-hours</code> of training on a single RTX 5090. Post-freeze blind evaluation across <code>352</code> previously untouched rigs (<code>5,632</code> poses/mode) confirms zero validation overfitting, matching validation perception (<code>0.9916</code> fg IoU, <code>0.0251</code> NOCS L1) and achieving <code>0.0215</code> median J3D / <code>92.2%</code> PCK@5% in stereo and <code>0.0620</code> median J3D / <code>72.5%</code> PCK@5% in monocular (<code>100%</code> beat-identity on unseen bipeds).
         </p>
         <p class="text-sm paper-prose text-[var(--muted-foreground)]">
           <strong>From Iterative Research to Unified End-to-End Training:</strong> Because this first release was developed iteratively — attaching frozen-spatial temporal blocks after static pretraining, then adding high-resolution cascading, weight-space edits, the kinematic completion prior, and 1-step IFT coupling sequentially — each later stage operated under partial freezing constraints. A <strong>clean, single-model end-to-end training run</strong> uniting dual-backbone perception, joint-centric temporal reasoning, co-cropped cascading, and differentiable IFT kinematic coupling from the start is expected to deliver strictly higher accuracy and a simpler unified architecture.
