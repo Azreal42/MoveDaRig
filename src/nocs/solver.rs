@@ -634,6 +634,32 @@ pub fn ray_space_scale(corr: &Correspondences, inv_scale: f64) -> Tensor {
     inv_rlen * (inv_scale / 2.85)
 }
 
+/// Smooth telephoto / quasi-orthographic optical-axis anchor weight for `V == 1`.
+/// Strictly zero for standard perspective lenses and Pass-2 crops (`f_ratio <= 3.5`),
+/// ramping smoothly into a non-Huberized L2 axial depth anchor as FOV narrows (`f_ratio > 3.5`)
+/// so optical-axis depth cannot drift in the weak-perspective nullspace.
+fn mono_telephoto_depth_weight(corr: &Correspondences) -> Option<Tensor> {
+    if !is_mono_view(corr) {
+        return None;
+    }
+    let f_ratio = if let (Some(vk), Some(vres)) = (&corr.view_k, &corr.view_res) {
+        let fx = vk.select(1, 0).select(-2, 0).select(-1, 0)
+            / vres.select(1, 0).select(-1, 0).clamp_min(1.0);
+        let fy = vk.select(1, 0).select(-2, 1).select(-1, 1)
+            / vres.select(1, 0).select(-1, 1).clamp_min(1.0);
+        fx.maximum(&fy)
+    } else if let Some(rs) = &corr.ray_scale {
+        rs.select(1, 0).select(-1, 0).maximum(&rs.select(1, 0).select(-1, 1)) * 1.25
+    } else {
+        return None;
+    };
+    let excess = (f_ratio - 3.5).relu();
+    if excess.max().double_value(&[]) <= 0.0 {
+        return None;
+    }
+    Some((excess / 2.0).clamp_max(12.0).square() * 0.5)
+}
+
 /// Shift-invariant centroid-relative camera depth cost & IRLS weights for `V == 1`.
 fn mono_centered_depth_eval(
     p_cam: &Tensor,    // [B, M, 3]
@@ -642,6 +668,7 @@ fn mono_centered_depth_eval(
     inv_scale: f64,
     h3_delta: f64,
     global_weight: f64,
+    tele_global_weight: Option<&Tensor>, // [B] non-Huberized L2 anchor for telephoto/ortho cameras
 ) -> (Tensor, Tensor, Tensor, Tensor, Tensor) {
     let dz = (p_cam.select(-1, 2) - z_target) * inv_scale;
     let w_sum0 = w3_base
@@ -660,8 +687,8 @@ fn mono_centered_depth_eval(
 
     let mut cost =
         0.5 * (&w_rel * rz_rel.square()).sum_dim_intlist([-1i64].as_slice(), false, None);
-    let w_glob = if global_weight > 0.0 {
-        let dz_b0 = dz_bar.select(-1, 0);
+    let dz_b0 = dz_bar.select(-1, 0);
+    let mut w_glob = if global_weight > 0.0 {
         let eg = dz_b0.abs().clamp_min(1e-6);
         let hg = Tensor::ones_like(&eg).where_self(&eg.le(h3_delta), &(eg.reciprocal() * h3_delta));
         let wg = w_rel_sum.select(-1, 0) * global_weight * hg;
@@ -670,6 +697,11 @@ fn mono_centered_depth_eval(
     } else {
         Tensor::zeros_like(&cost)
     };
+    if let Some(tw) = tele_global_weight {
+        let wt = w_rel_sum.select(-1, 0) * tw;
+        cost = cost + 0.5 * &wt * dz_b0.square();
+        w_glob = w_glob + wt;
+    }
     (cost, rz_rel, w_rel, dz_bar, w_glob)
 }
 
@@ -796,6 +828,7 @@ fn score_rigid_2d_3d(
         let z_tgt = (corr.cam_r.matmul(&corr.target_3d.unsqueeze(-1)).squeeze_dim(-1)
             + &corr.cam_t)
             .select(-1, 2);
+        let tele_w = mono_telephoto_depth_weight(corr);
         mono_centered_depth_eval(
             &p_cam,
             &z_tgt,
@@ -803,6 +836,7 @@ fn score_rigid_2d_3d(
             inv_scale,
             cfg.huber_3d_delta,
             cfg.mono_global_depth_weight,
+            tele_w.as_ref(),
         )
         .0
     } else {
@@ -870,6 +904,11 @@ fn refine_rigid_pnp_lm(
 
     let mono_centered = is_mono_centered(corr, cfg);
     let mono_ray_2d = is_mono_ray_space(corr, cfg);
+    let tele_w = if mono_centered {
+        mono_telephoto_depth_weight(corr)
+    } else {
+        None
+    };
     let ray_sp_s = if mono_ray_2d {
         Some(ray_space_scale(corr, inv_scale))
     } else {
@@ -897,6 +936,7 @@ fn refine_rigid_pnp_lm(
                 inv_scale,
                 cfg.huber_3d_delta,
                 cfg.mono_global_depth_weight,
+                tele_w.as_ref(),
             );
             (c3v, rz_rel.unsqueeze(-1), w3v, Some(dzb), Some(wg))
         } else {
@@ -981,7 +1021,7 @@ fn refine_rigid_pnp_lm(
             if let (Some(wg), Some(dzb), true) = (
                 cur_wg.as_ref(),
                 cur_dzb.as_ref(),
-                cfg.mono_global_depth_weight > 0.0,
+                cfg.mono_global_depth_weight > 0.0 || tele_w.is_some(),
             ) {
                 let jb = jz_bar.select(1, 0); // [B, 6]
                 hm = hm + wg.view([b, 1, 1]) * (jb.unsqueeze(-1) * jb.unsqueeze(-2));
@@ -1104,13 +1144,37 @@ fn ray_triangulate_translation(
         .clamp_min(1e-6);
     let q = corr.rest_points.matmul(&r.transpose(-1, -2));
 
-    let reg = (&w_sum * prior_weight).unsqueeze(-1) * eye3.unsqueeze(0);
+    let mut reg = (&w_sum * prior_weight).unsqueeze(-1) * eye3.unsqueeze(0);
+    let mut rhs_prior = (&w_sum * prior_weight) * t_fallback;
+    // In narrow-FOV / quasi-orthographic monocular views, all rays are nearly parallel along `d_bar`
+    // (`sin2_mean << 0.004`), making depth triangulation singular. Anchor strictly along `d_bar`
+    // toward Kabsch `t_fallback` while leaving the 2D image plane completely unconstrained.
+    if is_mono_view(corr) {
+        let d_bar_raw = (w.unsqueeze(-1) * &d_w).sum_dim_intlist([1i64].as_slice(), false, None);
+        let d_bar = &d_bar_raw
+            / d_bar_raw
+                .linalg_norm(2.0, [-1i64].as_slice(), true, None)
+                .clamp_min(1e-6);
+        let cos_d = (&d_w * d_bar.unsqueeze(1)).sum_dim_intlist([-1i64].as_slice(), false, None);
+        let sin2_mean = (w * (-(cos_d.square()) + 1.0).clamp_min(0.0))
+            .sum_dim_intlist([-1i64].as_slice(), false, None)
+            / w_sum.select(-1, 0);
+        let axial_scale = ((sin2_mean.clamp_min(1e-7).reciprocal() * 0.004 - 1.0).relu())
+            .clamp_max(50.0)
+            * 0.5;
+        if axial_scale.max().double_value(&[]) > 0.0 {
+            let d_outer = d_bar.unsqueeze(-1) * d_bar.unsqueeze(-2);
+            let axial_reg = (&w_sum * axial_scale.unsqueeze(-1)).unsqueeze(-1) * &d_outer;
+            rhs_prior = rhs_prior + axial_reg.matmul(&t_fallback.unsqueeze(-1)).squeeze_dim(-1);
+            reg = reg + axial_reg;
+        }
+    }
     let a = (w.unsqueeze(-1).unsqueeze(-1) * &p_mat)
         .sum_dim_intlist([1i64].as_slice(), false, None)
         + reg;
     let rhs = (w.unsqueeze(-1) * p_mat.matmul(&(&cam_o - &q).unsqueeze(-1)).squeeze_dim(-1))
         .sum_dim_intlist([1i64].as_slice(), false, None)
-        + (&w_sum * prior_weight) * t_fallback;
+        + rhs_prior;
     let t_tri = Tensor::linalg_solve_ex(&a, &rhs.unsqueeze(-1), true, false)
         .0
         .squeeze_dim(-1);
@@ -1947,6 +2011,11 @@ pub fn solve_poses_lm_full(
     let z_thresh = 0.1 * rig.mesh_scale;
     let use_mono_centered = is_mono_centered(corr, cfg) && cfg.weight_3d > 0.0;
     let use_mono_ray_2d = is_mono_ray_space(corr, cfg);
+    let tele_w_lm = if use_mono_centered {
+        mono_telephoto_depth_weight(corr)
+    } else {
+        None
+    };
     let ray_sp_s_lm = if use_mono_ray_2d {
         Some(ray_space_scale(corr, inv_scale))
     } else {
@@ -2219,6 +2288,7 @@ pub fn solve_poses_lm_full(
                 inv_scale,
                 h3_delta,
                 cfg.mono_global_depth_weight,
+                tele_w_lm.as_ref(),
             );
             let r3_dummy = (&y - &corr.target_3d) * inv_scale;
             (
@@ -2529,7 +2599,7 @@ pub fn solve_poses_lm_full(
             let wjz = (&jz_rel * w_rel.unsqueeze(-1)).transpose(1, 2);
             let mut hm = wjz.bmm(&jz_rel);
             let mut gv = wjz.bmm(&rz_rel.unsqueeze(-1)).squeeze_dim(-1);
-            if cfg.mono_global_depth_weight > 0.0 {
+            if cfg.mono_global_depth_weight > 0.0 || tele_w_lm.is_some() {
                 hm = hm + w_glob.view([b, 1, 1]) * (jz_bar.unsqueeze(-1) * jz_bar.unsqueeze(-2));
                 gv = gv + (w_glob * dz_bar.select(-1, 0)).unsqueeze(-1) * &jz_bar;
             }
