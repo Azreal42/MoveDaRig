@@ -7,6 +7,7 @@ description = "MoveDaRig: Zero-shot rig-agnostic 3D skeletal motion recovery in 
 repository = "https://github.com/Azreal42/MoveDaRig"
 homepage = "https://azreal42.github.io/MoveDaRig/"
 readme = "README.md"
+license-file = "LICENSE.md"
 
 [lib]
 name = "movedarig"

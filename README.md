@@ -6,6 +6,7 @@
 [![Zero-Shot Video Demos](https://img.shields.io/badge/Zero--Shot_Demos-7_Videos-7c3aed?style=for-the-badge)](https://azreal42.github.io/MoveDaRig/demos.html)
 [![Model Weights](https://img.shields.io/badge/Weights-HuggingFace_safetensors-f59e0b?style=for-the-badge)](https://huggingface.co/Azreal42/MoveDaRig)
 [![Runtime](https://img.shields.io/badge/Runtime-100%25_Rust_%2B_CUDA-15803d?style=for-the-badge)](#build-from-source)
+[![License: DINOv3](https://img.shields.io/badge/License-DINOv3_License-475569?style=for-the-badge)](LICENSE.md)
 
 **MoveDaRig** transfers calibrated **stereo (`V = 2`)** or **monocular (`V = 1`)** video motion onto **arbitrary rigged 3D characters** zero-shot — without per-asset training, fixed skeletal templates, bone-name heuristics, or Python at runtime.
 
@@ -198,8 +199,9 @@ With `--save-arrays`, outputs summary metrics (`sil_iou_mean`, `max_bone_length_
 
 ---
 
-## Attributions
+## License & Attributions
 
-- **DINOv3 ViT-S/16** & **V-JEPA 2.1 ViT-B/16**: Meta AI (V-JEPA 2.1 released under the MIT License).
+- **MoveDaRig (Code & Weights — Built with DINOv3)**: Released under the **[DINOv3 License](LICENSE.md)** (Meta Platforms, Inc. / Meta Platforms Ireland Limited), because MoveDaRig embeds a fine-tuned **DINOv3 ViT-S/16** backbone initialized from [`facebook/dinov3-vits16-pretrain-lvd1689m`](https://huggingface.co/facebook/dinov3-vits16-pretrain-lvd1689m) (Siméoni et al., *DINOv3*, [arXiv:2508.10104](https://arxiv.org/abs/2508.10104)). By using, modifying, or redistributing this repository or its weights, you agree to the terms of [LICENSE.md](LICENSE.md).
+- **V-JEPA 2.1 ViT-B/16**: Meta AI ([`facebookresearch/vjepa2`](https://github.com/facebookresearch/vjepa2)), released under the **[MIT License](LICENSE_VJEPA2.txt)** (`Copyright (c) Meta Platforms, Inc. and affiliates.`).
 - **Studio Demo Characters**: Wolf & Horse by [Quaternius](https://quaternius.com/) (CC0); Knight by [KayKit](https://kaylousberg.com/) (CC0).
 - **Exotic Creature Benchmark Demos**: Centaur, Ogre, and Mech assets & AI-generated stereo benchmark clips from [AnyMove](https://github.com/patch-gg/anymove).
