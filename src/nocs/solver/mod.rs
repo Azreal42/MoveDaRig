@@ -25,7 +25,10 @@ pub use config::{Correspondences, SolverConfig};
 pub use constraints::{
     analytical_lbs_jacobian, detect_bilateral_pairs, detect_ground_contacts, find_planted_contacts,
 };
-pub use correspondences::{extract_correspondences, merge_correspondences_roi, ray_space_scale};
+pub use correspondences::{
+    extract_correspondences, merge_correspondences_filtered, merge_correspondences_roi,
+    ray_space_scale,
+};
 pub use lm::{solve_poses_lm, solve_poses_lm_full};
 pub use rigid::solve_kabsch_root;
 pub use video_smoother::{

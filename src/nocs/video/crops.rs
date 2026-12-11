@@ -447,3 +447,325 @@ pub(super) fn compute_distal_cascade_roi_boxes(
     }
     raw
 }
+
+/// Partition non-root joints into up to `K = 2` spatially separated distal clusters using pure
+/// rest-pose geometry & topology (zero bone names): bilateral L/R pairs stay grouped together,
+/// projected orthogonally to the symmetry axis, split by deterministic 1D 2-means along the
+/// principal variance axis, and propagated to all topological descendants.
+pub(super) fn compute_rig_agnostic_distal_clusters(rig: &PreparedNocsRig) -> Vec<Vec<bool>> {
+    let j_cnt = rig.joint_nodes.size()[0] as usize;
+    if j_cnt <= 2 {
+        return vec![vec![true; j_cnt]];
+    }
+    let rj_flat: Vec<f32> = Vec::try_from(
+        rig.rest_joints
+            .detach()
+            .to_device(Device::Cpu)
+            .to_kind(Kind::Float)
+            .contiguous()
+            .reshape([-1]),
+    )
+    .unwrap_or_default();
+    let rj = |j: usize| -> [f64; 3] {
+        [
+            rj_flat[j * 3] as f64,
+            rj_flat[j * 3 + 1] as f64,
+            rj_flat[j * 3 + 2] as f64,
+        ]
+    };
+
+    let mut is_root = vec![false; j_cnt];
+    for &r in &rig.root_joints {
+        if r < j_cnt {
+            is_root[r] = true;
+        }
+    }
+    let mut depth = vec![0usize; j_cnt];
+    for j in 0..j_cnt {
+        let mut d = 0usize;
+        let mut cur = j;
+        let mut steps = 0usize;
+        while steps < j_cnt {
+            let p = rig.joint_parents[cur];
+            if p < 0 || (p as usize) >= j_cnt {
+                break;
+            }
+            cur = p as usize;
+            d += 1;
+            steps += 1;
+        }
+        depth[j] = d;
+    }
+
+    let (b_pos, b_neg, _, _) = detect_bilateral_pairs(rig, 0.10, 0.16);
+    let bp: Vec<i64> = if b_pos.numel() > 0 {
+        Vec::try_from(b_pos.to_device(Device::Cpu)).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let bn: Vec<i64> = if b_neg.numel() > 0 {
+        Vec::try_from(b_neg.to_device(Device::Cpu)).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let mut paired = vec![false; j_cnt];
+    let mut units: Vec<(Vec<usize>, [f64; 3])> = Vec::new();
+    let mut lr_sum = [0.0f64; 3];
+    for (&lp_i, &rn_i) in bp.iter().zip(bn.iter()) {
+        let (lp, rn) = (lp_i as usize, rn_i as usize);
+        if lp < j_cnt && rn < j_cnt {
+            paired[lp] = true;
+            paired[rn] = true;
+            let pl = rj(lp);
+            let pr = rj(rn);
+            units.push((
+                vec![lp, rn],
+                [0.5 * (pl[0] + pr[0]), 0.5 * (pl[1] + pr[1]), 0.5 * (pl[2] + pr[2])],
+            ));
+            for c in 0..3 {
+                lr_sum[c] += pl[c] - pr[c];
+            }
+        }
+    }
+    for j in 0..j_cnt {
+        if !is_root[j] && !paired[j] && depth[j] >= 2 {
+            units.push((vec![j], rj(j)));
+        }
+    }
+
+    let all_nonroot = || -> Vec<bool> { (0..j_cnt).map(|j| !is_root[j]).collect() };
+    if units.len() < 2 {
+        return vec![all_nonroot()];
+    }
+
+    let u_n = units.len() as f64;
+    let mut mean = [0.0f64; 3];
+    for (_, p) in &units {
+        for c in 0..3 {
+            mean[c] += p[c] / u_n;
+        }
+    }
+    let mut pts_proj: Vec<[f64; 3]> = units
+        .iter()
+        .map(|(_, p)| [p[0] - mean[0], p[1] - mean[1], p[2] - mean[2]])
+        .collect();
+
+    // Project out bilateral symmetry direction (rotation-invariant) so split separates upper/lower or front/back
+    let lr_norm = (lr_sum[0] * lr_sum[0] + lr_sum[1] * lr_sum[1] + lr_sum[2] * lr_sum[2]).sqrt();
+    if !bp.is_empty() && lr_norm > 1e-5 {
+        let u_sym = [lr_sum[0] / lr_norm, lr_sum[1] / lr_norm, lr_sum[2] / lr_norm];
+        for p in &mut pts_proj {
+            let dot = p[0] * u_sym[0] + p[1] * u_sym[1] + p[2] * u_sym[2];
+            for c in 0..3 {
+                p[c] -= dot * u_sym[c];
+            }
+        }
+    }
+
+    // Principal variance axis via 3x3 covariance power iteration (deterministic, zero BLAS overhead)
+    let mut cov = [[0.0f64; 3]; 3];
+    for p in &pts_proj {
+        for r in 0..3 {
+            for c in 0..3 {
+                cov[r][c] += p[r] * p[c];
+            }
+        }
+    }
+    // Initialize from axis of largest diagonal variance (deterministic sign)
+    let mut axis = [0.0f64; 3];
+    let best_d = (0..3)
+        .max_by(|&a, &b| cov[a][a].total_cmp(&cov[b][b]))
+        .unwrap_or(2);
+    axis[best_d] = 1.0;
+    for _ in 0..24 {
+        let nxt = [
+            cov[0][0] * axis[0] + cov[0][1] * axis[1] + cov[0][2] * axis[2],
+            cov[1][0] * axis[0] + cov[1][1] * axis[1] + cov[1][2] * axis[2],
+            cov[2][0] * axis[0] + cov[2][1] * axis[1] + cov[2][2] * axis[2],
+        ];
+        let nrm = (nxt[0] * nxt[0] + nxt[1] * nxt[1] + nxt[2] * nxt[2]).sqrt();
+        if nrm < 1e-12 {
+            break;
+        }
+        axis = [nxt[0] / nrm, nxt[1] / nrm, nxt[2] / nrm];
+    }
+
+    let coords: Vec<f64> = pts_proj
+        .iter()
+        .map(|p| p[0] * axis[0] + p[1] * axis[1] + p[2] * axis[2])
+        .collect();
+    let c_min = coords.iter().copied().fold(f64::INFINITY, f64::min);
+    let c_max = coords.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if (c_max - c_min) < 0.25 * rig.mesh_scale {
+        return vec![all_nonroot()];
+    }
+
+    // Deterministic 1D 2-means initialized at (min, max)
+    let (mut c0, mut c1) = (c_min, c_max);
+    let mut assign = vec![false; coords.len()];
+    for _ in 0..12 {
+        let mut n0 = 0usize;
+        let mut n1 = 0usize;
+        let mut s0 = 0.0f64;
+        let mut s1 = 0.0f64;
+        for (i, &v) in coords.iter().enumerate() {
+            let is_c1 = (v - c1).abs() < (v - c0).abs();
+            assign[i] = is_c1;
+            if is_c1 {
+                s1 += v;
+                n1 += 1;
+            } else {
+                s0 += v;
+                n0 += 1;
+            }
+        }
+        if n0 == 0 || n1 == 0 {
+            let mut sorted: Vec<f32> = coords.iter().map(|&v| v as f32).collect();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            let med = quantile_sorted(&sorted, 0.5) as f64;
+            for (i, &v) in coords.iter().enumerate() {
+                assign[i] = v >= med;
+            }
+            break;
+        }
+        c0 = s0 / n0 as f64;
+        c1 = s1 / n1 as f64;
+    }
+
+    let mut m0 = vec![false; j_cnt];
+    let mut m1 = vec![false; j_cnt];
+    for ((jlist, _), &is_c1) in units.iter().zip(assign.iter()) {
+        for &j in jlist {
+            if is_c1 {
+                m1[j] = true;
+            } else {
+                m0[j] = true;
+            }
+        }
+    }
+
+    // Propagate cluster assignment down to unassigned child/descendant joints (tiny fingers/toes)
+    for _ in 0..j_cnt {
+        let mut changed = false;
+        for j in 0..j_cnt {
+            if m0[j] || m1[j] || is_root[j] {
+                continue;
+            }
+            let p = rig.joint_parents[j];
+            if p >= 0 && (p as usize) < j_cnt {
+                let pu = p as usize;
+                if m0[pu] {
+                    m0[j] = true;
+                    changed = true;
+                } else if m1[pu] {
+                    m1[j] = true;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let clusters: Vec<Vec<bool>> = [m0, m1]
+        .into_iter()
+        .filter(|m| m.iter().filter(|&&x| x).count() >= 2)
+        .collect();
+    if clusters.is_empty() {
+        vec![all_nonroot()]
+    } else {
+        clusters
+    }
+}
+
+/// Compute temporally smoothed square normalized ROI boxes `[T * V]` centered on a joint cluster.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn compute_cluster_roi_boxes(
+    pred_j3d: &Tensor, // [T, J, 3]
+    cluster_mask: &[bool],
+    w2c: &Tensor, // [T, V_u, 4, 4]
+    k: &Tensor,   // [T, V_u, 3, 3]
+    res: &Tensor, // [T, V_u, 2]
+    zoom_lo: f32,
+    zoom_hi: f32,
+    margin: f32,
+    temporal_window: usize,
+) -> Vec<[f32; 4]> {
+    let t_len = pred_j3d.size()[0] as usize;
+    let v_u = w2c.size()[1] as usize;
+    let dev = pred_j3d.device();
+    let j_ids: Vec<i64> = cluster_mask
+        .iter()
+        .enumerate()
+        .filter_map(|(j, &ok)| ok.then_some(j as i64))
+        .collect();
+    let pts = if j_ids.is_empty() {
+        pred_j3d.shallow_clone()
+    } else {
+        pred_j3d.index_select(1, &Tensor::from_slice(&j_ids).to_device(dev))
+    };
+    let (xy, _) = project_points(&pts, w2c, k);
+    let min_side = 1.0 / zoom_hi;
+    let max_side = 1.0 / zoom_lo;
+    let mut raw = vec![[0.0f32; 4]; t_len * v_u];
+    for t in 0..t_len {
+        for vi in 0..v_u {
+            let w_v = res.double_value(&[t as i64, vi as i64, 0]).max(1.0);
+            let h_v = res.double_value(&[t as i64, vi as i64, 1]).max(1.0);
+            let xs = (xy.select(0, t as i64).select(0, vi as i64).select(1, 0) / w_v)
+                .clamp(0.0, 1.0);
+            let ys = (xy.select(0, t as i64).select(0, vi as i64).select(1, 1) / h_v)
+                .clamp(0.0, 1.0);
+            let u0 = xs.min().double_value(&[]) as f32;
+            let u1 = xs.max().double_value(&[]) as f32;
+            let v0 = ys.min().double_value(&[]) as f32;
+            let v1 = ys.max().double_value(&[]) as f32;
+            let side = ((u1 - u0).max(v1 - v0).max(0.05) * (1.0 + 2.0 * margin))
+                .clamp(min_side, max_side);
+            let cx = 0.5 * (u0 + u1);
+            let cy = 0.5 * (v0 + v1);
+            let x0 = (cx - 0.5 * side).clamp(0.0, 1.0 - side);
+            let y0 = (cy - 0.5 * side).clamp(0.0, 1.0 - side);
+            raw[t * v_u + vi] = [x0, y0, x0 + side, y0 + side];
+        }
+    }
+    if temporal_window > 1 && t_len > 1 {
+        let half = temporal_window / 2;
+        let mut sm = vec![[0.0f32; 4]; t_len * v_u];
+        for t in 0..t_len {
+            let s0 = t.saturating_sub(half);
+            let s1 = (t + half + 1).min(t_len);
+            for vi in 0..v_u {
+                for c in 0..4 {
+                    let mut col: Vec<f32> = (s0..s1).map(|ti| raw[ti * v_u + vi][c]).collect();
+                    col.sort_by(|a, b| a.total_cmp(b));
+                    sm[t * v_u + vi][c] = quantile_sorted(&col, 0.5);
+                }
+            }
+        }
+        return sm;
+    }
+    raw
+}
+
+/// Mean box IoU between two `[T * V]` normalized box lists (skips redundant 2nd ROI on compact rigs).
+pub(super) fn boxes_mean_iou(a: &[[f32; 4]], b: &[[f32; 4]]) -> f32 {
+    if a.is_empty() || a.len() != b.len() {
+        return 0.0;
+    }
+    let mut sum = 0.0f32;
+    for (ba, bb) in a.iter().zip(b.iter()) {
+        let ix0 = ba[0].max(bb[0]);
+        let iy0 = ba[1].max(bb[1]);
+        let ix1 = ba[2].min(bb[2]);
+        let iy1 = ba[3].min(bb[3]);
+        let inter = (ix1 - ix0).max(0.0) * (iy1 - iy0).max(0.0);
+        let aa = (ba[2] - ba[0]).max(0.0) * (ba[3] - ba[1]).max(0.0);
+        let ab = (bb[2] - bb[0]).max(0.0) * (bb[3] - bb[1]).max(0.0);
+        let union = (aa + ab - inter).max(1e-6);
+        sum += inter / union;
+    }
+    sum / (a.len() as f32)
+}

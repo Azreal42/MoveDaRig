@@ -70,7 +70,7 @@ https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/griffin_vs_anymove_ste
 
 1. **Dual Vision Backbone**: Progressively fine-tuned **DINOv3 ViT-S/16** (`21.6M`, embedded in checkpoint) + permanently frozen **V-JEPA 2.1 ViT-B/16** (`86.4M`, intermediate blocks `{2, 5, 8}`) for motion disambiguation and occlusions.
 2. **Dense Canonical Surface Correspondence (NOCS)**: 6 alternating multi-view Transformer blocks (`d = 384`) + 2 factorized 1D-RoPE temporal layers + DPT/FPN residual decoder predicting dense `128 × 128` NOCS coordinates, relative depth, foreground mask, and heteroscedastic uncertainty.
-3. **Analytical Batched GPU `so(3)` LM Solver**: Recovers exact rigid-bone FK/LBS trajectories (`≤ 0.002 mm` bone-length drift) with 32-iter silhouette DT + joint centers, Pass-2 dynamic crop-zoom, Stage-2 render-and-refine stereo cascade, and FP64 constant-velocity + `SO(3)` manifold RTS smoothing.
+3. **Analytical Batched GPU `so(3)` LM Solver**: Recovers exact rigid-bone FK/LBS trajectories (`≤ 0.002 mm` bone-length drift) with stereo in-budget small-joint stratification, 32-iter silhouette DT + joint centers, Pass-2 dynamic crop-zoom, rig-agnostic 2-cluster Multi-ROI `2.0×` Stage-2 stereo cascade, and FP64 constant-velocity + `SO(3)` manifold RTS smoothing.
 4. **Monocular Completion Prior (`P1–P4`) & Anisotropic Null-Space LM**: 4-layer `RigAgnosticJointPrior` (`12.33M`) co-trained end-to-end via 1-step Implicit Function Theorem (IFT) gradients through the converged LM solver, paired with lever-arm-proportional anisotropic null-space regularization (`τ = 0.40`) and telephoto/quasi-orthographic optical-axis guards.
 
 ### Blind Test Results (352 Unseen Rigs, 5,632 Poses — Frozen v1 Weights, Solver v3)
@@ -159,7 +159,7 @@ Options: `--dir <path>` (default `models`), `--include-base` (also fetch core st
 Useful optional flags:
 - `--seamless-loop`: automatically locate and blend a clean cyclic loop window.
 - `--extract-root-motion`: integrate grounded horizontal root travel from foot contacts.
-- `--no-cascade` / `--no-rts-smooth` / `--no-temporal`: ablation switches.
+- `--no-cascade` / `--no-multi-roi` / `--no-rts-smooth` / `--no-temporal`: ablation switches (`--distal-stratify-bonus <N>` tunes in-budget stereo small-joint protection, default `384`).
 - `--fp32`: disable BF16 tensor-core acceleration (BF16 is enabled by default on CUDA).
 
 ---

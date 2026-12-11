@@ -43,6 +43,9 @@ pub struct VideoInferConfig {
     pub roi_min_gain: f32,
     pub cascade_refine: bool,
     pub cascade_min_source_px: i64,
+    pub multi_roi_cascade: bool,
+    pub multi_roi_zoom_lo: f32,
+    pub multi_roi_zoom_hi: f32,
     pub mono_cascade_refine: bool,
     pub mono_cascade_mode: String,
     pub seamless_loop: bool,
@@ -64,6 +67,9 @@ impl Default for VideoInferConfig {
             roi_min_gain: 1.45,
             cascade_refine: true,
             cascade_min_source_px: DEFAULT_CASCADE_MIN_SOURCE_PX,
+            multi_roi_cascade: true,
+            multi_roi_zoom_lo: 1.8,
+            multi_roi_zoom_hi: 2.2,
             mono_cascade_refine: false,
             mono_cascade_mode: "full".to_owned(),
             seamless_loop: false,
@@ -81,6 +87,7 @@ pub struct CropZoomDiag {
     pub pass3_active_views: usize,
     pub cascade_triggered: bool,
     pub cascade_skipped_low_res: bool,
+    pub multi_roi_clusters: usize,
 }
 
 pub struct VideoInferResult {
@@ -281,6 +288,7 @@ pub fn infer_paired_sequence(
         pass3_active_views: 0,
         cascade_triggered: false,
         cascade_skipped_low_res: false,
+        multi_roi_clusters: 0,
     };
 
     // Pass 2: dynamic foreground tight crop-zoom with Pass-1 calibrated depth gauge preservation
@@ -468,9 +476,10 @@ pub fn infer_paired_sequence(
         &rig.skin_weights,
     )?;
 
-    // Stage-2 Native Co-Cropped Render-and-Compare Pose Cascade
+    // Stage-2 Native Co-Cropped Render-and-Compare Pose Cascade (Multi-ROI 2.0x stereo / single-ROI mono)
     if run_cascade {
-        let (jr2, gr2, gt2) = run_stage2_cascade(
+        let stage1_j3d = pred_jw.narrow(-2, 0, 3).select(-1, 3);
+        let (jr2, gr2, gt2, n_clusters) = run_stage2_cascade(
             model,
             canonical,
             frames,
@@ -479,6 +488,7 @@ pub fn infer_paired_sequence(
             run_mono_cascade,
             &pass2_boxes,
             &pred_verts,
+            &stage1_j3d,
             &w2c_all,
             &k_all,
             &res_all,
@@ -504,6 +514,7 @@ pub fn infer_paired_sequence(
             &rig.skin_weights,
         )?;
         zoom_diag.cascade_triggered = true;
+        zoom_diag.multi_roi_clusters = n_clusters;
     }
 
     // Optional post-processing (seamless loop & treadmill root-motion extraction)

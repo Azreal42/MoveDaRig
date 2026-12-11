@@ -2,7 +2,7 @@
 
 use super::super::geometry::PreparedNocsRig;
 use super::config::{Correspondences, SolverConfig};
-use tch::{Kind, Tensor};
+use tch::{Device, Kind, Tensor};
 
 #[allow(clippy::too_many_arguments)]
 pub fn extract_correspondences(
@@ -96,9 +96,49 @@ pub fn extract_correspondences(
         } else {
             0
         };
+        // Keep exact per-view point budget (no M inflation -> preserves H_data / H_reg / H_sil calibration)
+        // and gate inverse-area small-joint stratification strictly to multi-view Stereo (c >= 2)
+        // so monocular root-depth centroids stay 100% invariant.
         let pv = max_fg.min(cfg.max_fg_points_per_view).max(1);
+        let bonus = if c >= 2 {
+            cfg.distal_stratify_bonus.max(0).min(pv / 2)
+        } else {
+            0
+        };
         let ti = Tensor::zeros([b, c, pv], (Kind::Int64, dev));
         let sf = Tensor::zeros([b, c, pv], (Kind::Bool, dev));
+
+        // Precompute inverse-area joint priority & NOCS joint centers once for O(n_k * J) stratification
+        let strat_prep = if bonus > 0 && max_fg > pv {
+            let j_cnt = rig.joint_nodes.size()[0];
+            let v_area_t = Tensor::zeros([j_cnt], (Kind::Float, dev)).scatter_add(
+                0,
+                &rig.skin_indices.reshape([-1]),
+                &rig.skin_weights.reshape([-1]),
+            );
+            let v_area_vec: Vec<f32> =
+                Vec::try_from(v_area_t.to_device(Device::Cpu)).unwrap_or_default();
+            let active_areas: Vec<f32> = v_area_vec.iter().copied().filter(|&a| a > 1e-3).collect();
+            let mean_area = if !active_areas.is_empty() {
+                active_areas.iter().sum::<f32>() / (active_areas.len() as f32)
+            } else {
+                0.0
+            };
+            let small_thresh = 0.25 * mean_area;
+            let has_small = v_area_vec.iter().any(|&a| a > 1e-3 && a < small_thresh);
+            if has_small {
+                let rj_nocs = (&rig.rest_joints.to_kind(Kind::Float)
+                    - rig.mesh_center.unsqueeze(0))
+                    / rig.mesh_scale.max(1e-6);
+                let nocs_all = pred_nocs.reshape([b, c, 3, h * w]).permute([0, 1, 3, 2]);
+                Some((j_cnt as usize, v_area_vec, small_thresh, rj_nocs, nocs_all))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         for bi in 0..b {
             for ci in 0..c {
                 let nz = cand_fg
@@ -119,6 +159,113 @@ pub fn extract_correspondences(
                         .narrow(0, 0, n_k)
                         .copy_(&vals);
                     let _ = sf.select(0, bi).select(0, ci).narrow(0, 0, n_k).fill_(1);
+                } else if let Some((j_cnt, v_area_vec, small_thresh, rj_nocs, nocs_all)) =
+                    &strat_prep
+                {
+                    let fg_pix_idx = src_row.index_select(0, &nz);
+                    let pts_n = nocs_all
+                        .select(0, bi)
+                        .select(0, ci)
+                        .index_select(0, &fg_pix_idx);
+                    let near_j = Tensor::cdist(&pts_n, rj_nocs, 2.0, None).argmin(-1, false);
+                    let near_vec: Vec<i64> =
+                        Vec::try_from(near_j.to_device(Device::Cpu)).unwrap_or_default();
+                    let n_k_u = n_k as usize;
+                    let pv_u = pv as usize;
+                    let bonus_u = (bonus as usize).min(pv_u / 2);
+
+                    let mut by_j: Vec<Vec<usize>> = vec![Vec::new(); *j_cnt];
+                    for (pos, &jid) in near_vec.iter().enumerate() {
+                        if jid >= 0 && (jid as usize) < *j_cnt {
+                            by_j[jid as usize].push(pos);
+                        }
+                    }
+                    // Only protect genuinely starved small-surface joints (e.g. fingers, toes, claws)
+                    // whose expected uniform pixel share is below 10 points.
+                    let mut starved: Vec<usize> = (0..*j_cnt)
+                        .filter(|&j| {
+                            !by_j[j].is_empty()
+                                && v_area_vec[j] < *small_thresh
+                                && (by_j[j].len() * pv_u) < (10 * n_k_u)
+                        })
+                        .collect();
+                    if starved.is_empty() {
+                        let pick = Tensor::linspace(0.0, (n_k - 1) as f64, pv, opts)
+                            .round()
+                            .to_kind(Kind::Int64);
+                        let sel = nz.index_select(0, &pick);
+                        let vals = src_row.index_select(0, &sel);
+                        let _ = ti.select(0, bi).select(0, ci).copy_(&vals);
+                        let _ = sf.select(0, bi).select(0, ci).fill_(1);
+                        continue;
+                    }
+                    starved.sort_by(|&a, &b| v_area_vec[a].total_cmp(&v_area_vec[b]));
+                    let quota = (bonus_u / starved.len().max(1)).clamp(4, 12);
+                    let mut chosen = vec![false; n_k_u];
+                    let mut chosen_cnt = 0usize;
+                    for j in starved {
+                        let idxs = &by_j[j];
+                        let take = idxs.len().min(quota).min(bonus_u.saturating_sub(chosen_cnt));
+                        if take == 0 {
+                            break;
+                        }
+                        if take >= idxs.len() {
+                            for &p in idxs {
+                                if !chosen[p] {
+                                    chosen[p] = true;
+                                    chosen_cnt += 1;
+                                }
+                            }
+                        } else {
+                            let denom = (take - 1).max(1) as f64;
+                            let span = (idxs.len() - 1) as f64;
+                            for k in 0..take {
+                                let p = idxs[((k as f64) * span / denom).round() as usize];
+                                if !chosen[p] {
+                                    chosen[p] = true;
+                                    chosen_cnt += 1;
+                                }
+                            }
+                        }
+                        if chosen_cnt >= bonus_u {
+                            break;
+                        }
+                    }
+                    let rem_need = pv_u.saturating_sub(chosen_cnt);
+                    if rem_need > 0 {
+                        let rem_pos: Vec<usize> = (0..n_k_u).filter(|&p| !chosen[p]).collect();
+                        if rem_pos.len() <= rem_need {
+                            for p in rem_pos {
+                                chosen[p] = true;
+                            }
+                        } else {
+                            let denom = (rem_need - 1).max(1) as f64;
+                            let span = (rem_pos.len() - 1) as f64;
+                            for k in 0..rem_need {
+                                let idx = if rem_need == 1 {
+                                    0
+                                } else {
+                                    ((k as f64) * span / denom).round() as usize
+                                };
+                                chosen[rem_pos[idx]] = true;
+                            }
+                        }
+                    }
+                    let sel_local: Vec<i64> = chosen
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(p, &ok)| ok.then_some(p as i64))
+                        .take(pv_u)
+                        .collect();
+                    let sel_n = sel_local.len() as i64;
+                    let pick_t = Tensor::from_slice(&sel_local).to_device(dev);
+                    let vals = fg_pix_idx.index_select(0, &pick_t);
+                    let _ = ti
+                        .select(0, bi)
+                        .select(0, ci)
+                        .narrow(0, 0, sel_n)
+                        .copy_(&vals);
+                    let _ = sf.select(0, bi).select(0, ci).narrow(0, 0, sel_n).fill_(1);
                 } else {
                     let pick = Tensor::linspace(0.0, (n_k - 1) as f64, pv, opts)
                         .round()
@@ -489,6 +636,181 @@ pub fn merge_correspondences_roi(
         view_k: base.view_k.as_ref().map(Tensor::shallow_clone),
         view_res: base.view_res.as_ref().map(Tensor::shallow_clone),
         view_idx: Some(out_vidx),
+        ray_scale: out_rs,
+    })
+}
+
+/// Additive joint-filtered ROI fusion: appends `detail` correspondences belonging strictly to
+/// `target_joint_mask` while downweighting overlapping `base` correspondences on those joints
+/// (never deleting valid global torso/limb correspondences outside the cluster).
+pub fn merge_correspondences_filtered(
+    base: &Correspondences,
+    detail: &Correspondences,
+    target_joint_mask: &[bool],
+    detail_weight_scale: f64,
+    base_overlap_scale: f64,
+) -> Result<Correspondences, String> {
+    let _ng = tch::no_grad_guard();
+    let b = base.rest_points.size()[0];
+    let dev = base.rest_points.device();
+    let jmask = Tensor::from_slice(target_joint_mask).to_device(dev);
+
+    let r_dom_k = detail.skin_weights.argmax(-1, true);
+    let r_dom_j = detail.skin_indices.gather(2, &r_dom_k, false).squeeze_dim(-1);
+    let r_in_cluster = jmask.index_select(0, &r_dom_j.reshape([-1])).reshape(r_dom_j.size());
+    let keep_roi = detail.valid.logical_and(&r_in_cluster);
+
+    let b_dom_k = base.skin_weights.argmax(-1, true);
+    let b_dom_j = base.skin_indices.gather(2, &b_dom_k, false).squeeze_dim(-1);
+    let b_in_cluster = jmask.index_select(0, &b_dom_j.reshape([-1])).reshape(b_dom_j.size());
+    let has_roi = keep_roi
+        .sum_dim_intlist([1i64].as_slice(), true, None)
+        .ge(4);
+    let b_overlap = has_roi.logical_and(&b_in_cluster);
+    let b_scale = Tensor::full_like(&base.weight_2d, base_overlap_scale)
+        .where_self(&b_overlap, &Tensor::ones_like(&base.weight_2d));
+
+    let cat_valid = Tensor::cat(&[&base.valid, &keep_roi], 1);
+    let cat_rest = Tensor::cat(&[&base.rest_points, &detail.rest_points], 1);
+    let cat_si = Tensor::cat(&[&base.skin_indices, &detail.skin_indices], 1);
+    let cat_sw = Tensor::cat(&[&base.skin_weights, &detail.skin_weights], 1);
+    let cat_t3 = Tensor::cat(&[&base.target_3d, &detail.target_3d], 1);
+    let cat_uv = Tensor::cat(&[&base.ray_uv, &detail.ray_uv], 1);
+    let cat_r = Tensor::cat(&[&base.cam_r, &detail.cam_r], 1);
+    let cat_t = Tensor::cat(&[&base.cam_t, &detail.cam_t], 1);
+    let keep_roi_f = keep_roi.to_kind(Kind::Float);
+    let cat_w3 = Tensor::cat(
+        &[
+            &base.weight_3d * &b_scale,
+            &detail.weight_3d * detail_weight_scale * &keep_roi_f,
+        ],
+        1,
+    );
+    let cat_w2 = Tensor::cat(
+        &[
+            &base.weight_2d * &b_scale,
+            &detail.weight_2d * detail_weight_scale * &keep_roi_f,
+        ],
+        1,
+    );
+    let cat_vidx = match (&base.view_idx, &detail.view_idx) {
+        (Some(bv), Some(dv)) => Some(Tensor::cat(&[bv, dv], 1)),
+        _ => None,
+    };
+    let cat_rs = if let (Some(brs), Some(bk), Some(bres), Some(dv)) =
+        (&base.ray_scale, &base.view_k, &base.view_res, &detail.view_idx)
+    {
+        let base_fr = Tensor::stack(
+            &[
+                bk.select(-2, 0).select(-1, 0) / bres.select(-1, 0).clamp_min(1.0),
+                bk.select(-2, 1).select(-1, 1) / bres.select(-1, 1).clamp_min(1.0),
+            ],
+            -1,
+        ) / 1.25;
+        let det_rs = base_fr.gather(1, &dv.unsqueeze(-1).expand([-1, -1, 2], false), false);
+        Some(Tensor::cat(&[brs, &det_rs], 1))
+    } else if let (Some(brs), Some(drs)) = (&base.ray_scale, &detail.ray_scale) {
+        Some(Tensor::cat(&[brs, drs], 1))
+    } else {
+        None
+    };
+
+    let max_k = cat_valid
+        .sum_dim_intlist([1i64].as_slice(), false, None)
+        .max()
+        .int64_value(&[])
+        .max(1);
+    let k_skin = cat_si.size()[2];
+    let out_rest = Tensor::zeros([b, max_k, 3], (Kind::Float, dev));
+    let out_si = Tensor::zeros([b, max_k, k_skin], (Kind::Int64, dev));
+    let out_sw = Tensor::zeros([b, max_k, k_skin], (Kind::Float, dev));
+    let out_t3 = Tensor::zeros([b, max_k, 3], (Kind::Float, dev));
+    let out_uv = Tensor::zeros([b, max_k, 2], (Kind::Float, dev));
+    let out_r = Tensor::zeros([b, max_k, 3, 3], (Kind::Float, dev));
+    let out_t = Tensor::zeros([b, max_k, 3], (Kind::Float, dev));
+    let out_w3 = Tensor::zeros([b, max_k], (Kind::Float, dev));
+    let out_w2 = Tensor::zeros([b, max_k], (Kind::Float, dev));
+    let out_valid = Tensor::zeros([b, max_k], (Kind::Bool, dev));
+    let out_vidx = cat_vidx
+        .as_ref()
+        .map(|_| Tensor::zeros([b, max_k], (Kind::Int64, dev)));
+    let out_rs = cat_rs
+        .as_ref()
+        .map(|_| Tensor::ones([b, max_k, 2], (Kind::Float, dev)));
+
+    for bi in 0..b {
+        let nz = cat_valid.select(0, bi).nonzero().squeeze_dim(-1);
+        let n = nz.size()[0];
+        if n == 0 {
+            continue;
+        }
+        let _ = out_rest
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_rest.select(0, bi).index_select(0, &nz));
+        let _ = out_si
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_si.select(0, bi).index_select(0, &nz));
+        let _ = out_sw
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_sw.select(0, bi).index_select(0, &nz));
+        let _ = out_t3
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_t3.select(0, bi).index_select(0, &nz));
+        let _ = out_uv
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_uv.select(0, bi).index_select(0, &nz));
+        let _ = out_r
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_r.select(0, bi).index_select(0, &nz));
+        let _ = out_t
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_t.select(0, bi).index_select(0, &nz));
+        let _ = out_w3
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_w3.select(0, bi).index_select(0, &nz));
+        let _ = out_w2
+            .select(0, bi)
+            .narrow(0, 0, n)
+            .copy_(&cat_w2.select(0, bi).index_select(0, &nz));
+        let _ = out_valid.select(0, bi).narrow(0, 0, n).fill_(1);
+        if let (Some(ovi), Some(cvi)) = (out_vidx.as_ref(), cat_vidx.as_ref()) {
+            let _ = ovi
+                .select(0, bi)
+                .narrow(0, 0, n)
+                .copy_(&cvi.select(0, bi).index_select(0, &nz));
+        }
+        if let (Some(ors), Some(crs)) = (out_rs.as_ref(), cat_rs.as_ref()) {
+            let _ = ors
+                .select(0, bi)
+                .narrow(0, 0, n)
+                .copy_(&crs.select(0, bi).index_select(0, &nz));
+        }
+    }
+
+    Ok(Correspondences {
+        rest_points: out_rest,
+        skin_indices: out_si,
+        skin_weights: out_sw,
+        target_3d: out_t3,
+        ray_uv: out_uv,
+        cam_r: out_r,
+        cam_t: out_t,
+        weight_3d: out_w3,
+        weight_2d: out_w2,
+        valid: out_valid,
+        pred_fg: base.pred_fg.as_ref().map(Tensor::shallow_clone),
+        view_w2c: base.view_w2c.as_ref().map(Tensor::shallow_clone),
+        view_k: base.view_k.as_ref().map(Tensor::shallow_clone),
+        view_res: base.view_res.as_ref().map(Tensor::shallow_clone),
+        view_idx: out_vidx,
         ray_scale: out_rs,
     })
 }

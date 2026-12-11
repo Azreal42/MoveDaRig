@@ -103,6 +103,8 @@ fn cmd_infer(args: &[String]) -> Result<(), String> {
     let mut local_roi = true;
     let mut cascade = true;
     let mut cascade_min_source_px = DEFAULT_CASCADE_MIN_SOURCE_PX;
+    let mut multi_roi = true;
+    let mut distal_stratify_bonus_opt: Option<i64> = None;
     let mut mono_cascade = false;
     let mut jp_rot_weight: Option<f64> = None;
     let mut jp_pos_weight: Option<f64> = None;
@@ -134,6 +136,10 @@ fn cmd_infer(args: &[String]) -> Result<(), String> {
             "--no-auto-crop-zoom" => auto_crop_zoom = false,
             "--no-local-roi" => local_roi = false,
             "--no-cascade" => cascade = false,
+            "--no-multi-roi" => multi_roi = false,
+            "--distal-stratify-bonus" => {
+                distal_stratify_bonus_opt = Some(parse_num(next_val(args, &mut i, flag)?, flag)?)
+            }
             "--cascade-min-source-px" => {
                 cascade_min_source_px = parse_num(next_val(args, &mut i, flag)?, flag)?
             }
@@ -206,6 +212,7 @@ fn cmd_infer(args: &[String]) -> Result<(), String> {
         joint_prior_rot_weight: jp_rot_weight.unwrap_or(if has_jp { 4.0 } else { 0.0 }),
         joint_prior_pos_weight: jp_pos_weight.unwrap_or(if has_jp { 1.5 } else { 0.0 }),
         mono_aniso_tau: if monocular { 0.40 } else { 0.0 },
+        distal_stratify_bonus: distal_stratify_bonus_opt.unwrap_or(384),
         ..SolverConfig::default()
     };
 
@@ -218,6 +225,7 @@ fn cmd_infer(args: &[String]) -> Result<(), String> {
         local_roi_refine: local_roi,
         cascade_refine: cascade,
         cascade_min_source_px,
+        multi_roi_cascade: multi_roi,
         mono_cascade_refine: mono_cascade,
         seamless_loop,
         extract_root_motion,
