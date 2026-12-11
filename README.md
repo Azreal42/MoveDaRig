@@ -8,6 +8,8 @@
 [![Runtime](https://img.shields.io/badge/Runtime-100%25_Rust_%2B_CUDA-15803d?style=for-the-badge)](#build-from-source)
 [![License: DINOv3](https://img.shields.io/badge/License-DINOv3_License-475569?style=for-the-badge)](LICENSE.md)
 
+![MoveDaRig — Stereo Video to Zero-Shot 3D Rigged Animation (Winged Griffin)](docs/assets/banner_griffin_stereo_to_3d.png)
+
 **MoveDaRig** transfers calibrated **stereo (`V = 2`)** or **monocular (`V = 1`)** video motion onto **arbitrary rigged 3D characters** zero-shot — without per-asset training, fixed skeletal templates, bone-name heuristics, or Python at runtime.
 
 - **Technical Architecture & Benchmarks**: **[azreal42.github.io/MoveDaRig](https://azreal42.github.io/MoveDaRig/)**
@@ -63,6 +65,8 @@ https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/griffin_vs_anymove_ste
 ---
 
 ## Architecture Highlights
+
+[![MoveDaRig End-to-End Architecture & Render-and-Refine Cascade](docs/assets/architecture_overview.png)](https://azreal42.github.io/MoveDaRig/)
 
 1. **Dual Vision Backbone**: Progressively fine-tuned **DINOv3 ViT-S/16** (`21.6M`, embedded in checkpoint) + permanently frozen **V-JEPA 2.1 ViT-B/16** (`86.4M`, intermediate blocks `{2, 5, 8}`) for motion disambiguation and occlusions.
 2. **Dense Canonical Surface Correspondence (NOCS)**: 6 alternating multi-view Transformer blocks (`d = 384`) + 2 factorized 1D-RoPE temporal layers + DPT/FPN residual decoder predicting dense `128 × 128` NOCS coordinates, relative depth, foreground mask, and heteroscedastic uncertainty.
