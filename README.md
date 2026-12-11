@@ -3,7 +3,7 @@
 **Zero-shot rig-agnostic 3D skeletal motion recovery in pure Rust + CUDA.**
 
 [![Architecture & Technical Report](https://img.shields.io/badge/Architecture_Report-GitHub_Pages-2563eb?style=for-the-badge)](https://azreal42.github.io/MoveDaRig/)
-[![Zero-Shot Video Demos](https://img.shields.io/badge/Zero--Shot_Demos-6_Videos-7c3aed?style=for-the-badge)](https://azreal42.github.io/MoveDaRig/demos.html)
+[![Zero-Shot Video Demos](https://img.shields.io/badge/Zero--Shot_Demos-7_Videos-7c3aed?style=for-the-badge)](https://azreal42.github.io/MoveDaRig/demos.html)
 [![Model Weights](https://img.shields.io/badge/Weights-HuggingFace_safetensors-f59e0b?style=for-the-badge)](https://huggingface.co/Azreal42/MoveDaRig)
 [![Runtime](https://img.shields.io/badge/Runtime-100%25_Rust_%2B_CUDA-15803d?style=for-the-badge)](#build-from-source)
 
@@ -48,6 +48,16 @@ https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/centaur_rear_stereo.mp
 https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/ogre_swing_stereo.mp4
 
 https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/mech_stomp_stereo.mp4
+
+### Head-to-Head Long-Horizon Comparison vs. AnyMove (23.4 s · 561 Frames)
+
+Direct side-by-side comparison on a 4-act chained MiniMax H3 sequence (*Rear & Strikes → Land & Crouch → Takeoff → Soaring & Touchdown*, 32-joint Winged Griffin, identical unpainted PBR mesh & 3/4 studio camera): **MoveDaRig v1 (0-shot, 0 min training)** reaches **`0.774`** unbiased RGB silhouette IoU (`p10 0.708`, `0/561` wing crossings, `< 0.005 mm` bone drift) vs. **`0.722`** (`p10 0.603`) for **AnyMove (24 min GPU per-asset specialist)**, winning all 4 acts (`2.36 cm` median 3D agreement across 32 joints).
+
+| Example | Mode | Rig | Showcase Video |
+| :--- | :--- | :--- | :--- |
+| **Winged Griffin (4 Acts, 23.4 s): MoveDaRig vs. AnyMove** | Stereo Cascade (`V = 2`, 561f) | 32 joints | [Watch MP4 (`griffin_vs_anymove_stereo.mp4`)](https://azreal42.github.io/MoveDaRig/demos/griffin_vs_anymove_stereo.mp4) |
+
+https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/griffin_vs_anymove_stereo.mp4
 
 ---
 

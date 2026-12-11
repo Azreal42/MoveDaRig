@@ -213,6 +213,35 @@
       </div>
     </section>
 
+    <!-- Section 3: Long-Horizon Head-to-Head Comparison vs. AnyMove -->
+    <section class="space-y-5 pt-2 border-t border-[var(--border)]">
+      <div class="space-y-1">
+        <div class="text-xs font-mono uppercase tracking-wider text-[var(--chart-4)]">Part 3 · Long-Horizon Head-to-Head Comparison (23.4 s · 561 Frames)</div>
+        <h2 class="text-lg font-bold tracking-tight">MoveDaRig v1 (0-Shot) vs. AnyMove (24 min GPU Specialist)</h2>
+        <p class="text-sm paper-prose text-[var(--muted-foreground)]">
+          Direct side-by-side comparison on a continuous 4-act <strong>23.4 s MiniMax H3</strong> leg-painted sequence (<em>Rear &amp; Strikes → Land &amp; Crouch → Takeoff &amp; Ascent → Soaring Flight &amp; Touchdown</em>). Both recovered trajectories are rendered onto the identical unpainted 32-joint PBR Griffin mesh from the exact same 3/4 studio camera.
+        </p>
+      </div>
+
+      <article class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm sm:text-base font-bold">7. Winged Griffin (4 Chained Acts, 23.4 s) — MoveDaRig v1 vs. AnyMove</h3>
+            <p class="text-xs text-[var(--muted-foreground)]">
+              Unbiased RGB silhouette IoU across all 561 frames: <strong>MoveDaRig v1 (0-shot) <code>0.774</code></strong> (<code>p10 0.708</code>) vs. <strong>AnyMove (24 min/asset) <code>0.722</code></strong> (<code>p10 0.603</code>) — winning all 4 acts (<code>+2.6</code> to <code>+7.5</code> pts), with <code>0/561</code> wing crossings, <code>2.36 cm</code> median 3D agreement across 32 joints, and <code>0.005 mm</code> max bone drift.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-xs font-mono px-2.5 py-0.5 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--chart-4)]">32 joints · 561f · 0 min vs. 24 min train</span>
+            <a href="demos/griffin_vs_anymove_stereo.mp4" class="text-xs font-mono px-2 py-0.5 rounded-md border border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--primary)] transition">MP4</a>
+          </div>
+        </div>
+        <video class="w-full rounded-lg border border-[var(--border)] bg-slate-900" controls autoplay loop muted playsinline preload="metadata">
+          <source src="demos/griffin_vs_anymove_stereo.mp4" type="video/mp4" />
+        </video>
+      </article>
+    </section>
+
     <footer class="pt-6 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
       <span>MoveDaRig — Zero-Shot Pure Rust + CUDA Inference</span>
       <a href="index.html" class="font-mono text-[var(--primary)] hover:underline">View Technical Architecture Report →</a>
