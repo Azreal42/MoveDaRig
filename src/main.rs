@@ -1,7 +1,7 @@
 //! MoveDaRig — Pure Rust + CUDA CLI for downloading weights and running zero-shot inference.
 
 use movedarig::{
-    download::{DEFAULT_HF_REPO, DEFAULT_MODELS_DIR, download_models},
+    download::{DEFAULT_HF_REPO, DEFAULT_HF_REVISION, DEFAULT_MODELS_DIR, download_models},
     model::vjepa::DEFAULT_VJEPA_DIR,
     nocs::{
         model::{DEFAULT_CHECKPOINT_PATH, NocsModelConfig, NocsPoseNet},
@@ -29,7 +29,7 @@ fn print_usage() {
            movedarig <subcommand> [options]\n\n\
          Subcommands:\n\
            download   Download inference weights from HuggingFace (Azreal42/MoveDaRig)\n\
-                      [--dir DIR] [--repo OWNER/NAME] [--revision REV] [--include-base] [--force]\n\n\
+                      [--dir DIR] [--repo OWNER/NAME] [--revision REV (default: pinned v1.1)] [--include-base] [--force]\n\n\
            infer      Recover 3D skeletal motion from stereo or monocular video frames\n\
                       --canonical FILE --manifest FILE --output FILE\n\
                       [--checkpoint FILE] [--vjepa-dir DIR] [--backbone-dir DIR]\n\
@@ -60,7 +60,7 @@ where
 fn cmd_download(args: &[String]) -> Result<(), String> {
     let mut dir = PathBuf::from(DEFAULT_MODELS_DIR);
     let mut repo = DEFAULT_HF_REPO.to_owned();
-    let mut revision = "main".to_owned();
+    let mut revision = DEFAULT_HF_REVISION.to_owned();
     let mut include_base = false;
     let mut force = false;
 

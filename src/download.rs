@@ -8,7 +8,14 @@ use std::{
 };
 
 pub const DEFAULT_HF_REPO: &str = "Azreal42/MoveDaRig";
+/// Pinned HuggingFace Hub commit matching the `expected_sha256` values below (`v1.1`).
+pub const DEFAULT_HF_REVISION: &str = "95924ff4a4750025d6d9e446fd06b2b80c184b3e";
+pub const DEFAULT_HF_TAG: &str = "v1.1";
 pub const DEFAULT_MODELS_DIR: &str = "models";
+
+fn is_pinned_revision(repo: &str, revision: &str) -> bool {
+    repo == DEFAULT_HF_REPO && (revision == DEFAULT_HF_REVISION || revision == DEFAULT_HF_TAG)
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct ModelArtifact {
@@ -96,8 +103,13 @@ fn download_one(
     token: Option<&str>,
 ) -> Result<(), String> {
     let dst = dest_dir.join(art.local_rel);
+    let expected_sha = if is_pinned_revision(repo, revision) {
+        art.expected_sha256
+    } else {
+        None
+    };
     if !force && dst.is_file() {
-        if let Some(expected) = art.expected_sha256 {
+        if let Some(expected) = expected_sha {
             let actual = file_sha256(&dst)?;
             if actual == expected {
                 println!("[skip] {} (SHA-256 verified)", dst.display());
@@ -187,7 +199,7 @@ fn download_one(
     drop(out);
 
     let actual_sha = sha256_hex(&hasher.finalize());
-    if let Some(expected) = art.expected_sha256 {
+    if let Some(expected) = expected_sha {
         if actual_sha != expected {
             let _ = std::fs::remove_file(&part_path);
             return Err(format!(
@@ -195,6 +207,11 @@ fn download_one(
                 art.remote_path
             ));
         }
+    } else if art.expected_sha256.is_some() {
+        println!(
+            "[info]  custom revision '{revision}'; skipped pinned {DEFAULT_HF_TAG} SHA-256 check for {}",
+            art.remote_path
+        );
     }
 
     if dst.exists() {
@@ -236,4 +253,25 @@ pub fn download_models(
         dest_dir.display()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_hf_revision_is_pinned_sha_and_matches_artifacts() {
+        assert_eq!(DEFAULT_HF_REVISION.len(), 40);
+        assert!(DEFAULT_HF_REVISION
+            .chars()
+            .all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+        assert!(is_pinned_revision(DEFAULT_HF_REPO, DEFAULT_HF_REVISION));
+        assert!(is_pinned_revision(DEFAULT_HF_REPO, DEFAULT_HF_TAG));
+        assert!(!is_pinned_revision(DEFAULT_HF_REPO, "main"));
+        assert!(!is_pinned_revision(DEFAULT_HF_REPO, "v1.0"));
+        assert_eq!(
+            CORE_ARTIFACTS[0].expected_sha256,
+            Some("bd9cda0fda275359c7ca4e1ab64c62b0e8cbb6d14f6c07721b1f90562048b29f")
+        );
+    }
 }

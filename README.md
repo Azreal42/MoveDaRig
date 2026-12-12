@@ -127,13 +127,27 @@ $env:PATH = "$env:LIBTORCH\lib;$env:CUDA_PATH\bin;$env:PATH"
 
 ### 1. Download Pretrained Weights
 
-Pure-Rust HTTPS downloader with streaming progress and SHA-256 verification (fetches `model_p4_mono.safetensors` + frozen `vjepa21_vitb16.safetensors` into `models/`):
+Pure-Rust HTTPS downloader with streaming progress and SHA-256 verification (fetches the pinned `v1.1` `model_p4_mono.safetensors` + frozen `vjepa21_vitb16.safetensors` into `models/`):
 
 ```bash
 ./target/release/movedarig download
 ```
 
-Options: `--dir <path>` (default `models`), `--include-base` (also fetch core stereo-only `model.safetensors`), `--force`.
+Options: `--dir <path>` (default `models`), `--revision <rev>` (default: pinned `95924ff4a4750025d6d9e446fd06b2b80c184b3e` / tag `v1.1`), `--include-base` (also fetch core stereo-only `model.safetensors`), `--force`.
+
+**Reproducible code ↔ weights pinning** (avoid relying on floating Hub `main` when reproducing an earlier checkout):
+
+| Release | Code Commit | Hub Revision / Tag | `model_p4_mono.safetensors` SHA-256 |
+| :--- | :--- | :--- | :--- |
+| **`v1.1`** *(current default)* | `>= 7b0d328` | `v1.1` (`95924ff4a4750025d6d9e446fd06b2b80c184b3e`) | `bd9cda0fda275359…` |
+| **`v1.0`** *(blind-test baseline)* | `<= accdfd7` | `v1.0` (`b5178a76908c91d8ce996775f864dc2458f84ea5`) | `8c62c4b54f8dee94…` |
+
+To reproduce `v1.0` on an earlier checkout (`<= accdfd7`), pin the matching Hub revision:
+
+```bash
+./target/release/movedarig download --revision b5178a76908c91d8ce996775f864dc2458f84ea5
+# or: --revision v1.0
+```
 
 ### 2. Run Stereo Inference (`V = 2`)
 
