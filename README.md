@@ -70,12 +70,12 @@ https://github.com/Azreal42/MoveDaRig/raw/main/docs/demos/griffin_vs_anymove_ste
 
 1. **Dual Vision Backbone**: Progressively fine-tuned **DINOv3 ViT-S/16** (`21.6M`, embedded in checkpoint) + permanently frozen **V-JEPA 2.1 ViT-B/16** (`86.4M`, intermediate blocks `{2, 5, 8}`) for motion disambiguation and occlusions.
 2. **Dense Canonical Surface Correspondence (NOCS)**: 6 alternating multi-view Transformer blocks (`d = 384`) + 2 factorized 1D-RoPE temporal layers + DPT/FPN residual decoder predicting dense `128 × 128` NOCS coordinates, relative depth, foreground mask, and heteroscedastic uncertainty.
-3. **Analytical Batched GPU `so(3)` LM Solver**: Recovers exact rigid-bone FK/LBS trajectories (`≤ 0.002 mm` bone-length drift) with stereo in-budget small-joint stratification, 32-iter silhouette DT + joint centers, Pass-2 dynamic crop-zoom, rig-agnostic 2-cluster Multi-ROI `2.0×` Stage-2 stereo cascade, and FP64 constant-velocity + `SO(3)` manifold RTS smoothing.
+3. **Analytical Batched GPU `so(3)` LM Solver**: Recovers exact rigid-bone FK/LBS trajectories (`≤ 0.002 mm` bone-length drift) with stereo in-budget small-joint stratification, 32-iter silhouette DT + joint centers, dynamic posed `near/far` bounds, Pass-2 crop-zoom, anchor-context 2-cluster Multi-ROI `2.0×` Stage-2 stereo cascade with bilateral chirality & outlier-ray merge guards, and FP64 constant-velocity + interior-gap `q90` `SO(3)` manifold RTS smoothing.
 4. **Monocular Completion Prior (`P1–P4`) & Anisotropic Null-Space LM**: 4-layer `RigAgnosticJointPrior` (`12.33M`) co-trained end-to-end via 1-step Implicit Function Theorem (IFT) gradients through the converged LM solver, paired with lever-arm-proportional anisotropic null-space regularization (`τ = 0.40`) and telephoto/quasi-orthographic optical-axis guards.
 
 ### Blind Test Results (352 Unseen Rigs, 5,632 Poses — Frozen v1 Weights, Solver v3)
 
-Evaluated on a sealed held-out split never touched during training or model selection (frozen checkpoint `sha256=8c62c4b5...`, Solver v3 defaults):
+Evaluated on a sealed held-out split never touched during training or model selection (base frozen v1 `sha256=8c62c4b5...`, Solver v3 defaults):
 
 | Setup | Mean J3D (norm) | Median J3D | Non-root Rot | Beat-Identity | Fg IoU | PCK@5% |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -83,7 +83,7 @@ Evaluated on a sealed held-out split never touched during training or model sele
 | **Monocular (`V = 1`, P1+P3+P4 + Aniso LM)** | `0.0785` | `0.0620` | `22.70°` | `88.9%` | `0.9915` | `72.5%` |
 | **Unseen Bipeds (23 rigs, Stereo / Mono)** | `0.0229 / 0.0725` | `0.0209 / 0.0659` | `20.30° / 22.32°` | `100% / 100%` | `0.9885 / 0.9883` | `94.4% / 72.5%` |
 
-*(Held-out articulated video sequences, pure Rust+CUDA: **Quadruped 22j Stereo `2.26 cm` / Mono-Side `4.21 cm` / Mono-Front `7.44 cm`**; **Winged 32j Stereo Cascade `1.64 cm` [`98.5% PCK@5cm`] / Mono-Side `6.69 cm` / Mono-Front `7.10 cm`**; 4-view mono mean **`6.36 cm`**.)*
+*(Held-out articulated video sequences, pure Rust+CUDA: **Quadruped 22j Stereo `2.26 cm` / Mono-Side `4.21 cm` / Mono-Front `7.33 cm` [`PCK@5cm +11.1%`]**; **Winged 32j Stereo Cascade `1.656 cm` [tail `-27.3%`] / Mono-Side `6.69 cm` / Mono-Front `7.10 cm`**. Default HuggingFace checkpoint `model_p4_mono.safetensors` [`sha256=bd9cda0f...`] includes cast floor-shadow suppression and fast-motion temporal refinement: held-out `val155[30:]` Stereo `0.02534 → 0.02514` / `PCK@5% 93.63% → 93.90%`, Mono `0.07320 → 0.07311`.)*
 
 ---
 

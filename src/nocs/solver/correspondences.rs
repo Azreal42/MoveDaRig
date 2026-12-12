@@ -2,6 +2,7 @@
 
 use super::super::geometry::PreparedNocsRig;
 use super::config::{Correspondences, SolverConfig};
+use super::constraints::detect_bilateral_pairs;
 use tch::{Device, Kind, Tensor};
 
 #[allow(clippy::too_many_arguments)]
@@ -640,15 +641,19 @@ pub fn merge_correspondences_roi(
     })
 }
 
-/// Additive joint-filtered ROI fusion: appends `detail` correspondences belonging strictly to
+/// Additive joint-filtered ROI fusion: appends `detail` correspondences strictly on
 /// `target_joint_mask` while downweighting overlapping `base` correspondences on those joints
-/// (never deleting valid global torso/limb correspondences outside the cluster).
+/// per `(frame, view)`. When `rig` is supplied, guards against single-frame zoomed-crop failures
+/// by rejecting detached background/shadow points far outside `base` foreground (`d_ray > 0.10`)
+/// and rejecting any `(frame, view)` whose overlapping bilateral limbs flip chirality relative to
+/// full-body `base` (`flip_rate > 0.45` over `>= 8` matched bilateral points).
 pub fn merge_correspondences_filtered(
     base: &Correspondences,
     detail: &Correspondences,
     target_joint_mask: &[bool],
     detail_weight_scale: f64,
     base_overlap_scale: f64,
+    rig: Option<&PreparedNocsRig>,
 ) -> Result<Correspondences, String> {
     let _ng = tch::no_grad_guard();
     let b = base.rest_points.size()[0];
@@ -663,10 +668,153 @@ pub fn merge_correspondences_filtered(
     let b_dom_k = base.skin_weights.argmax(-1, true);
     let b_dom_j = base.skin_indices.gather(2, &b_dom_k, false).squeeze_dim(-1);
     let b_in_cluster = jmask.index_select(0, &b_dom_j.reshape([-1])).reshape(b_dom_j.size());
-    let has_roi = keep_roi
-        .sum_dim_intlist([1i64].as_slice(), true, None)
-        .ge(4);
-    let b_overlap = has_roi.logical_and(&b_in_cluster);
+
+    if let (Some(rig_ref), Some(b_vidx), Some(d_vidx)) = (rig, &base.view_idx, &detail.view_idx) {
+        if b > 0 && b_vidx.numel() > 0 && d_vidx.numel() > 0 {
+            let j_cnt = rig_ref.joint_nodes.size()[0] as usize;
+            let mut sides = vec![0i64; j_cnt];
+            let (b_pos, b_neg, _, _) = detect_bilateral_pairs(rig_ref, 0.10, 0.16);
+            if b_pos.numel() > 0 {
+                let bp: Vec<i64> = Vec::try_from(b_pos.to_device(Device::Cpu)).unwrap_or_default();
+                let bn: Vec<i64> = Vec::try_from(b_neg.to_device(Device::Cpu)).unwrap_or_default();
+                for &j in &bp {
+                    if j >= 0 && (j as usize) < j_cnt {
+                        sides[j as usize] = 1;
+                    }
+                }
+                for &j in &bn {
+                    if j >= 0 && (j as usize) < j_cnt {
+                        sides[j as usize] = -1;
+                    }
+                }
+                for _ in 0..j_cnt {
+                    let mut changed = false;
+                    for j in 0..j_cnt {
+                        if sides[j] != 0 {
+                            continue;
+                        }
+                        let p = rig_ref.joint_parents[j];
+                        if p >= 0 && (p as usize) < j_cnt && sides[p as usize] != 0 {
+                            sides[j] = sides[p as usize];
+                            changed = true;
+                        }
+                    }
+                    if !changed {
+                        break;
+                    }
+                }
+            }
+            let j_side = Tensor::from_slice(&sides).to_device(dev);
+            let max_views = b_vidx
+                .max()
+                .maximum(&d_vidx.max())
+                .int64_value(&[])
+                .max(0)
+                + 1;
+            let base_fr = if let (Some(bk), Some(bres)) = (&base.view_k, &base.view_res) {
+                Some(
+                    Tensor::stack(
+                        &[
+                            bk.select(-2, 0).select(-1, 0) / bres.select(-1, 0).clamp_min(1.0),
+                            bk.select(-2, 1).select(-1, 1) / bres.select(-1, 1).clamp_min(1.0),
+                        ],
+                        -1,
+                    ) / 1.25,
+                )
+            } else {
+                None
+            };
+            let ones_rs = Tensor::ones([1, 2], (Kind::Float, dev));
+            for bi in 0..b {
+                let b_val_i = base.valid.select(0, bi);
+                let b_vi_i = b_vidx.select(0, bi);
+                let d_vi_i = d_vidx.select(0, bi);
+                for vi in 0..max_views {
+                    let dm = keep_roi.select(0, bi).logical_and(&d_vi_i.eq(vi));
+                    let d_idx = dm.nonzero().squeeze_dim(-1);
+                    if d_idx.size()[0] == 0 {
+                        continue;
+                    }
+                    let bm = b_val_i.logical_and(&b_vi_i.eq(vi));
+                    let b_idx = bm.nonzero().squeeze_dim(-1);
+                    if b_idx.size()[0] == 0 {
+                        continue;
+                    }
+                    let rs = if let Some(brs) = &base.ray_scale {
+                        brs.select(0, bi).index_select(0, &b_idx.narrow(0, 0, 1))
+                    } else if let Some(fr) = &base_fr {
+                        if vi < fr.size()[1] {
+                            fr.select(0, bi).select(0, vi).unsqueeze(0)
+                        } else {
+                            ones_rs.shallow_clone()
+                        }
+                    } else {
+                        ones_rs.shallow_clone()
+                    };
+                    let b_uv = base.ray_uv.select(0, bi).index_select(0, &b_idx) * &rs;
+                    let d_uv = detail.ray_uv.select(0, bi).index_select(0, &d_idx) * &rs;
+                    let dist_ray = Tensor::cdist(&d_uv, &b_uv, 2.0, None);
+                    let (min_dr, nn_b) = dist_ray.min_dim(-1, false);
+
+                    let b_nn_j = b_dom_j
+                        .select(0, bi)
+                        .index_select(0, &b_idx)
+                        .index_select(0, &nn_b);
+                    let d_j = r_dom_j.select(0, bi).index_select(0, &d_idx);
+                    let b_s = j_side.index_select(0, &b_nn_j);
+                    let d_s = j_side.index_select(0, &d_j);
+                    let matched = min_dr.le(0.06);
+                    let bilat = matched
+                        .logical_and(&b_s.ne(0))
+                        .logical_and(&d_s.ne(0));
+                    let n_bilat = bilat.sum(Kind::Int64).int64_value(&[]);
+                    let flipped_view = if n_bilat >= 8 {
+                        let n_flip = bilat
+                            .logical_and(&b_s.eq_tensor(&(-&d_s)))
+                            .sum(Kind::Int64)
+                            .int64_value(&[]);
+                        (n_flip as f64) > 0.45 * (n_bilat as f64)
+                    } else {
+                        false
+                    };
+                    if flipped_view {
+                        let _ = keep_roi.select(0, bi).index_fill_(0, &d_idx, 0);
+                    } else {
+                        let far_mask = min_dr.gt(0.10);
+                        if far_mask.any().int64_value(&[]) > 0 {
+                            let drop_idx = d_idx.masked_select(&far_mask);
+                            let _ = keep_roi.select(0, bi).index_fill_(0, &drop_idx, 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let b_overlap = if let (Some(b_vidx), Some(d_vidx)) = (&base.view_idx, &detail.view_idx) {
+        if b > 0 && b_vidx.numel() > 0 && d_vidx.numel() > 0 {
+            let max_views = b_vidx
+                .max()
+                .maximum(&d_vidx.max())
+                .int64_value(&[])
+                .max(0)
+                + 1;
+            let mut roi_counts = Tensor::zeros([b, max_views], (Kind::Int64, dev));
+            let _ = roi_counts.scatter_add_(1, d_vidx, &keep_roi.to_kind(Kind::Int64));
+            let has_roi_b = roi_counts.ge(4).gather(1, b_vidx, false);
+            has_roi_b.logical_and(&b_in_cluster)
+        } else {
+            let has_roi = keep_roi
+                .sum_dim_intlist([1i64].as_slice(), true, None)
+                .ge(4);
+            has_roi.logical_and(&b_in_cluster)
+        }
+    } else {
+        let has_roi = keep_roi
+            .sum_dim_intlist([1i64].as_slice(), true, None)
+            .ge(4);
+        has_roi.logical_and(&b_in_cluster)
+    };
     let b_scale = Tensor::full_like(&base.weight_2d, base_overlap_scale)
         .where_self(&b_overlap, &Tensor::ones_like(&base.weight_2d));
 
@@ -913,4 +1061,137 @@ pub(super) fn mono_centered_depth_eval(
         w_glob = w_glob + wt;
     }
     (cost, rz_rel, w_rel, dz_bar, w_glob)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::geometry::{CanonicalCpuData, RigMeta};
+    use super::*;
+
+    #[test]
+    fn filtered_merge_guard_rejects_flipped_view_and_detached_shadows() {
+        let mk_mat = |tx: f32, ty: f32, tz: f32| -> [f32; 16] {
+            [
+                1.0, 0.0, 0.0, tx, 0.0, 1.0, 0.0, ty, 0.0, 0.0, 1.0, tz, 0.0, 0.0, 0.0, 1.0,
+            ]
+        };
+        let mut rest_local = Vec::new();
+        rest_local.extend_from_slice(&mk_mat(0.0, 0.0, 0.5));
+        rest_local.extend_from_slice(&mk_mat(0.3, 0.0, -0.3));
+        rest_local.extend_from_slice(&mk_mat(0.0, 0.0, -0.2));
+        rest_local.extend_from_slice(&mk_mat(-0.3, 0.0, -0.3));
+        rest_local.extend_from_slice(&mk_mat(0.0, 0.0, -0.2));
+        let mut inv_bind = Vec::new();
+        inv_bind.extend_from_slice(&mk_mat(0.0, 0.0, -0.5));
+        inv_bind.extend_from_slice(&mk_mat(-0.3, 0.0, -0.2));
+        inv_bind.extend_from_slice(&mk_mat(-0.3, 0.0, 0.0));
+        inv_bind.extend_from_slice(&mk_mat(0.3, 0.0, -0.2));
+        inv_bind.extend_from_slice(&mk_mat(0.3, 0.0, 0.0));
+        let can = CanonicalCpuData {
+            vertices: vec![
+                0.0, 0.0, 0.5, 0.0, 0.0, 0.9, 0.3, 0.0, 0.2, 0.3, 0.0, 0.0, -0.3, 0.0, 0.2, -0.3,
+                0.0, 0.0, 0.0, 0.2, 0.5, 0.0, -0.2, 0.5,
+            ],
+            num_verts: 8,
+            faces: vec![0, 1, 6, 0, 1, 7, 0, 2, 3, 0, 4, 5],
+            num_faces: 4,
+            rest_local,
+            num_nodes: 5,
+            inverse_bind: inv_bind,
+            num_joints: 5,
+            skin_indices: vec![0, 0, 0, 0, 1, 0, 2, 1, 3, 0, 4, 3, 0, 0, 0, 0],
+            skin_weights: vec![
+                1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.9, 0.1, 1.0, 0.0, 0.9, 0.1, 1.0, 0.0, 1.0, 0.0,
+            ],
+            skin_k: 2,
+            geometry_faces: vec![0, 1, 2, 3],
+            geometry_bary: vec![1.0 / 3.0; 12],
+            num_anchors: 4,
+            geometry_scale: 1.0,
+            c_w2c: vec![0.0; 32],
+            c_k: vec![0.0; 18],
+            c_res: vec![512.0; 4],
+            c_near: vec![1.0; 2],
+            c_far: vec![5.0; 2],
+        };
+        let meta = RigMeta {
+            asset_id: "bilat-guard-test".to_owned(),
+            node_parents: vec![-1, 0, 1, 0, 3],
+            joint_nodes: vec![0, 1, 2, 3, 4],
+        };
+        let rig = PreparedNocsRig::from_canonical(&can, &meta, Device::Cpu).expect("rig");
+        let target_mask = [false, true, true, true, true];
+
+        let mk_corr = |uvs: &[[f32; 2]], jids: &[i64], vids: &[i64]| -> Correspondences {
+            let m = jids.len() as i64;
+            let mut si = vec![0i64; (m * 2) as usize];
+            let mut sw = vec![0.0f32; (m * 2) as usize];
+            for (i, &j) in jids.iter().enumerate() {
+                si[i * 2] = j;
+                sw[i * 2] = 1.0;
+            }
+            let uv_flat: Vec<f32> = uvs.iter().flat_map(|p| [p[0], p[1]]).collect();
+            Correspondences {
+                rest_points: Tensor::zeros([1, m, 3], (Kind::Float, Device::Cpu)),
+                skin_indices: Tensor::from_slice(&si).reshape([1, m, 2]),
+                skin_weights: Tensor::from_slice(&sw).reshape([1, m, 2]),
+                target_3d: Tensor::zeros([1, m, 3], (Kind::Float, Device::Cpu)),
+                ray_uv: Tensor::from_slice(&uv_flat).reshape([1, m, 2]),
+                cam_r: Tensor::eye(3, (Kind::Float, Device::Cpu))
+                    .reshape([1, 1, 3, 3])
+                    .expand([1, m, 3, 3], false)
+                    .contiguous(),
+                cam_t: Tensor::zeros([1, m, 3], (Kind::Float, Device::Cpu)),
+                weight_3d: Tensor::ones([1, m], (Kind::Float, Device::Cpu)),
+                weight_2d: Tensor::ones([1, m], (Kind::Float, Device::Cpu)),
+                valid: Tensor::ones([1, m], (Kind::Bool, Device::Cpu)),
+                pred_fg: None,
+                view_w2c: None,
+                view_k: None,
+                view_res: None,
+                view_idx: Some(Tensor::from_slice(vids).reshape([1, m])),
+                ray_scale: Some(Tensor::ones([1, m, 2], (Kind::Float, Device::Cpu))),
+            }
+        };
+
+        let mut b_uv = Vec::new();
+        for i in 0..5 {
+            b_uv.push([0.10, 0.02 * i as f32]);
+        }
+        for i in 0..5 {
+            b_uv.push([-0.10, 0.02 * i as f32]);
+        }
+        let b_j: Vec<i64> = [2, 2, 2, 2, 2, 4, 4, 4, 4, 4].to_vec();
+        let mut base_uv = b_uv.clone();
+        base_uv.extend_from_slice(&b_uv);
+        let mut base_j = b_j.clone();
+        base_j.extend_from_slice(&b_j);
+        let mut base_v = vec![0i64; 10];
+        base_v.extend(vec![1i64; 10]);
+        let c_base = mk_corr(&base_uv, &base_j, &base_v);
+
+        let mut det_uv = b_uv.clone();
+        det_uv.extend_from_slice(&b_uv);
+        det_uv.push([-0.35, 0.0]);
+        det_uv.push([-0.38, 0.02]);
+        let mut det_j = vec![4, 4, 4, 4, 4, 2, 2, 2, 2, 2]; // View 0 flipped!
+        det_j.extend_from_slice(&b_j); // View 1 clean
+        det_j.extend_from_slice(&[4, 4]); // 2 detached shadows
+        let mut det_v = vec![0i64; 10];
+        det_v.extend(vec![1i64; 12]);
+        let c_det = mk_corr(&det_uv, &det_j, &det_v);
+
+        let merged = merge_correspondences_filtered(&c_base, &c_det, &target_mask, 1.25, 0.35, Some(&rig))
+            .expect("merge");
+        assert_eq!(merged.valid.select(0, 0).sum(Kind::Int64).int64_value(&[]), 30);
+        let vidx = merged.view_idx.as_ref().unwrap().select(0, 0);
+        let w2 = merged.weight_2d.select(0, 0);
+        let v0_w: Vec<f32> = Vec::try_from(w2.masked_select(&vidx.eq(0))).unwrap();
+        let v1_w: Vec<f32> = Vec::try_from(w2.masked_select(&vidx.eq(1))).unwrap();
+        assert_eq!(v0_w.len(), 10);
+        assert!(v0_w.iter().all(|&w| (w - 1.0).abs() < 1e-5));
+        assert_eq!(v1_w.len(), 20);
+        assert_eq!(v1_w.iter().filter(|&&w| (w - 0.35).abs() < 1e-5).count(), 10);
+        assert_eq!(v1_w.iter().filter(|&&w| (w - 1.25).abs() < 1e-5).count(), 10);
+    }
 }

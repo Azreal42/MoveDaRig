@@ -16,7 +16,10 @@ use super::super::{
 };
 use super::{
     DEFAULT_CASCADE_MIN_SOURCE_PX, VIEWS,
-    camera::{camera_near_far, crop_calibrated_depth, crop_pinhole_camera, stack_frame_cameras},
+    camera::{
+        camera_near_far, crop_calibrated_depth, crop_pinhole_camera, posed_camera_near_far,
+        stack_frame_cameras,
+    },
     cascade::predict_clip_nocs,
     crops::{
         compute_fg_crop_boxes, compute_local_roi_boxes, load_cropped_rgb_clip, load_rgb_tensor,
@@ -125,6 +128,8 @@ fn compute_sequence_metrics(
     out_size: i64,
 ) -> Result<(f64, f64, usize, f64, f64, f64), String> {
     let out_t = pred_j3d.size()[0];
+    let (near_eval, far_eval) =
+        posed_camera_near_far(w2c_all, pred_verts, rig.mesh_scale, near_all, far_all);
     let rast_posed = rasterize_front_nocs_depth(
         pred_verts,
         &rig.rest_nocs,
@@ -132,8 +137,8 @@ fn compute_sequence_metrics(
         w2c_all,
         k_solve,
         res_solve,
-        near_all,
-        far_all,
+        &near_eval,
+        &far_eval,
         rig.mesh_scale,
         out_size,
         None,

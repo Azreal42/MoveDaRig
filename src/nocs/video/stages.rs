@@ -19,7 +19,7 @@ use super::super::{
 use super::{
     camera::{
         clamp_plucker_k, crop_calibrated_depth, crop_pinhole_camera, mirror_world_x_camera,
-        needs_stereo_x_mirror,
+        needs_stereo_x_mirror, posed_camera_near_far,
     },
     cascade::{bake_vertex_albedo_from_canonical, render_posed_canonical_frame, PriorCapture},
     crops::{
@@ -294,12 +294,18 @@ fn run_single_cocrop_pass(
         let w2c_t = w2c_all.narrow(0, ti, 1);
         let k_t = k_cas.narrow(0, ti, 1);
         let res_t = res_cas.narrow(0, ti, 1);
-        let near_t = near_all.narrow(0, ti, 1);
-        let far_t = far_all.narrow(0, ti, 1);
+        let pv_t = pred_verts.narrow(0, ti, 1);
+        let (near_t, far_t) = posed_camera_near_far(
+            &w2c_t,
+            &pv_t,
+            rig.mesh_scale,
+            &near_all.narrow(0, ti, 1),
+            &far_all.narrow(0, ti, 1),
+        );
         let q_t = q_cas.narrow(0, ti, 1);
         let posed_c = render_posed_canonical_frame(
             rig,
-            &pred_verts.narrow(0, ti, 1),
+            &pv_t,
             v_albedo,
             bg_col,
             &w2c_t,
@@ -484,6 +490,7 @@ pub(super) fn run_stage2_cascade(
                 compute_cluster_roi_boxes(
                     pred_j3d,
                     cm,
+                    &rig.root_joints,
                     w2c_all,
                     k_all,
                     res_all,
@@ -504,6 +511,7 @@ pub(super) fn run_stage2_cascade(
             let union_b = compute_cluster_roi_boxes(
                 pred_j3d,
                 &union_m,
+                &rig.root_joints,
                 w2c_all,
                 k_all,
                 res_all,
@@ -546,7 +554,7 @@ pub(super) fn run_stage2_cascade(
                 roi_extract_cfg,
                 device,
             )?;
-            merged = merge_correspondences_filtered(&merged, &corr_r, cm, 1.25, 0.35)?;
+            merged = merge_correspondences_filtered(&merged, &corr_r, cm, 1.25, 0.35, Some(rig))?;
         }
         (merged, clusters.len())
     } else {

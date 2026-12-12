@@ -183,10 +183,29 @@ pub fn video_observation_precision(
     let eff_w = corr.skin_weights.unsqueeze(-1) * anc_l;
     let j_mass = (eff_w.sum_dim_intlist([2i64].as_slice(), false, None) * w2.unsqueeze(-1))
         .sum_dim_intlist([1i64].as_slice(), false, None);
-    let (j_ref_raw, _) = j_mass.median_dim(0, true);
-    let j_ref = j_ref_raw.clamp_min(1e-3);
-    let r_j = (&j_mass / j_ref).clamp(0.0, 1.5);
-    let j_prec = (&r_j * &r_j).where_self(&r_j.lt(1.0), &r_j);
+    let (j_ref_med_raw, _) = j_mass.median_dim(0, true);
+    let j_ref_med = j_ref_med_raw.clamp_min(1e-3);
+    let (j_sorted, _) = j_mass.sort(0, false);
+    let q_pos = 0.90 * ((t_len - 1).max(0) as f64);
+    let q_lo = q_pos.floor() as i64;
+    let q_hi = q_pos.ceil() as i64;
+    let q_alpha = q_pos - (q_lo as f64);
+    let j_ref_q90 = (j_sorted.narrow(0, q_lo, 1) * (1.0 - q_alpha)
+        + j_sorted.narrow(0, q_hi, 1) * q_alpha)
+        .clamp_min(1e-3);
+
+    let r_med = (&j_mass / &j_ref_med).clamp(0.0, 1.5);
+    let p_med = (&r_med * &r_med).where_self(&r_med.lt(1.0), &r_med);
+    let r_q90 = (&j_mass / &j_ref_q90).clamp(0.0, 1.5);
+    let p_q90 = (&r_q90 * &r_q90).where_self(&r_q90.lt(1.0), &r_q90);
+
+    // Use q90 reference on interior occlusion gaps (bounded by visible frames before & after)
+    // so far-side limbs occluded >50% of the clip bridge crossovers without extrapolating clip ends.
+    let vis_i = j_mass.ge_tensor(&(&j_ref_q90 * 0.30)).to_kind(Kind::Int64);
+    let has_before = vis_i.cumsum(0, Kind::Int64).gt(0);
+    let has_after = vis_i.flip([0]).cumsum(0, Kind::Int64).flip([0]).gt(0);
+    let interior = has_before.logical_and(&has_after);
+    let j_prec = p_q90.where_self(&interior, &p_med);
     (trans_prec, j_prec)
 }
 

@@ -19,6 +19,41 @@ pub fn camera_near_far(w2c: &Tensor, mesh_center: &Tensor, mesh_scale: f64) -> (
     (near, far)
 }
 
+/// Re-center camera near/far bounds on the posed mesh when any posed vertex approaches
+/// or crosses the rest-centered clipping margin; bit-exact no-op when unclipped.
+pub fn posed_camera_near_far(
+    w2c: &Tensor,         // [T, V, 4, 4]
+    posed_verts: &Tensor, // [T, P, 3]
+    mesh_scale: f64,
+    rest_near: &Tensor,   // [T, V]
+    rest_far: &Tensor,    // [T, V]
+) -> (Tensor, Tensor) {
+    let v_f = posed_verts.to_kind(w2c.kind());
+    let r2 = w2c.narrow(-2, 0, 3).narrow(-1, 0, 3).select(-2, 2); // [T, V, 3]
+    let t2 = w2c.narrow(-2, 0, 3).select(-1, 3).select(-1, 2); // [T, V]
+    let z_cam = r2.matmul(&v_f.transpose(-1, -2)) + t2.unsqueeze(-1); // [T, V, P]
+    let z_min = z_cam.amin([-1i64].as_slice(), false);
+    let z_max = z_cam.amax([-1i64].as_slice(), false);
+    let margin = 0.25 * mesh_scale;
+    let clip_risk = z_min
+        .lt_tensor(&(rest_near + margin))
+        .logical_or(&z_max.gt_tensor(&(rest_far - margin)));
+    if clip_risk.any().int64_value(&[]) == 0 {
+        return (rest_near.shallow_clone(), rest_far.shallow_clone());
+    }
+    let vmin = v_f.amin([1i64].as_slice(), false);
+    let vmax = v_f.amax([1i64].as_slice(), false);
+    let posed_c = (&vmin + &vmax) * 0.5;
+    let (near_p, far_p) = camera_near_far(w2c, &posed_c.unsqueeze(1), mesh_scale);
+    let pad = 0.15 * mesh_scale;
+    let near_safe = near_p.minimum(&(&z_min - pad)).clamp_min(0.05);
+    let far_safe = far_p.maximum(&(&z_max + pad)).maximum(&(&near_safe + 0.1));
+    (
+        near_safe.where_self(&clip_risk, rest_near),
+        far_safe.where_self(&clip_risk, rest_far),
+    )
+}
+
 pub fn needs_stereo_x_mirror(w2c: &Tensor) -> bool {
     let s = w2c.size();
     if s.len() < 3 || s[s.len() - 3] != 2 {
@@ -198,4 +233,40 @@ pub(super) fn stack_frame_cameras(
             .reshape([t_len, v_len, 2])
             .to_device(device),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn posed_camera_near_far_preserves_rest_and_unclips_approaching_mesh() {
+        let dev = Device::Cpu;
+        let mesh_center = Tensor::from_slice(&[0.0f32, 0.0, 0.91]).to_device(dev);
+        let mesh_scale = 0.91f64;
+        let w2c_one = Tensor::from_slice(&[
+            1.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.91, 0.0, 1.0, 0.0, 5.05, 0.0, 0.0, 0.0, 1.0,
+        ])
+        .reshape([1, 1, 4, 4])
+        .to_device(dev);
+        let w2c = w2c_one.expand([2, 1, 4, 4], false).contiguous();
+        let (rest_near, rest_far) = camera_near_far(&w2c, &mesh_center, mesh_scale);
+        let verts = Tensor::from_slice(&[
+            -0.3f32, -0.15, 0.0, 0.3, 0.15, 1.82, -0.3, -2.90, 0.0, 0.3, -2.60, 1.82,
+        ])
+        .reshape([2, 2, 3])
+        .to_device(dev);
+        let (near_out, far_out) =
+            posed_camera_near_far(&w2c, &verts, mesh_scale, &rest_near, &rest_far);
+        assert_eq!(
+            near_out.select(0, 0).double_value(&[0]),
+            rest_near.select(0, 0).double_value(&[0])
+        );
+        assert_eq!(
+            far_out.select(0, 0).double_value(&[0]),
+            rest_far.select(0, 0).double_value(&[0])
+        );
+        assert!(near_out.select(0, 1).double_value(&[0]) < 2.05);
+        assert!(far_out.select(0, 1).double_value(&[0]) > 2.55);
+    }
 }

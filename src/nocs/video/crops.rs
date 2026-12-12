@@ -680,11 +680,15 @@ pub(super) fn compute_rig_agnostic_distal_clusters(rig: &PreparedNocsRig) -> Vec
     }
 }
 
-/// Compute temporally smoothed square normalized ROI boxes `[T * V]` centered on a joint cluster.
+/// Compute temporally smoothed square normalized ROI boxes `[T * V]` centered on a joint cluster
+/// with proximal root/body anchor context: expands scale to include `root_joints` (within
+/// `[1/zoom_hi, 1/zoom_lo]`) and biases any excess square slack toward the full-skeleton bbox center
+/// so distal crops retain torso orientation cues instead of padding into empty background.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compute_cluster_roi_boxes(
     pred_j3d: &Tensor, // [T, J, 3]
     cluster_mask: &[bool],
+    root_joints: &[usize],
     w2c: &Tensor, // [T, V_u, 4, 4]
     k: &Tensor,   // [T, V_u, 3, 3]
     res: &Tensor, // [T, V_u, 2]
@@ -694,40 +698,114 @@ pub(super) fn compute_cluster_roi_boxes(
     temporal_window: usize,
 ) -> Vec<[f32; 4]> {
     let t_len = pred_j3d.size()[0] as usize;
+    let j_cnt = pred_j3d.size()[1] as usize;
     let v_u = w2c.size()[1] as usize;
-    let dev = pred_j3d.device();
-    let j_ids: Vec<i64> = cluster_mask
+    let j_ids: Vec<usize> = cluster_mask
         .iter()
         .enumerate()
-        .filter_map(|(j, &ok)| ok.then_some(j as i64))
+        .filter_map(|(j, &ok)| (ok && j < j_cnt).then_some(j))
         .collect();
-    let pts = if j_ids.is_empty() {
-        pred_j3d.shallow_clone()
+    let mut anc_mask = vec![false; j_cnt];
+    if j_ids.is_empty() {
+        anc_mask.fill(true);
     } else {
-        pred_j3d.index_select(1, &Tensor::from_slice(&j_ids).to_device(dev))
-    };
-    let (xy, _) = project_points(&pts, w2c, k);
+        for &j in &j_ids {
+            anc_mask[j] = true;
+        }
+    }
+    for &r in root_joints {
+        if r < j_cnt {
+            anc_mask[r] = true;
+        }
+    }
+    let (xy_all, _) = project_points(pred_j3d, w2c, k);
+    let xy_flat: Vec<f32> = Vec::try_from(
+        xy_all
+            .detach()
+            .to_device(Device::Cpu)
+            .to_kind(Kind::Float)
+            .contiguous()
+            .reshape([-1]),
+    )
+    .unwrap_or_default();
+    let res_flat: Vec<f32> = Vec::try_from(
+        res.detach()
+            .to_device(Device::Cpu)
+            .to_kind(Kind::Float)
+            .contiguous()
+            .reshape([-1]),
+    )
+    .unwrap_or_default();
+
     let min_side = 1.0 / zoom_hi;
     let max_side = 1.0 / zoom_lo;
+    let min_pad = 0.04f32;
+    let place_1d = |r0: f32, r1: f32, anchor: f32, s: f32| -> f32 {
+        let lo = (r1 - s).max(0.0);
+        let hi = r0.min(1.0 - s);
+        if lo <= hi {
+            (anchor - 0.5 * s).clamp(lo, hi)
+        } else {
+            (0.5 * (r0 + r1) - 0.5 * s).clamp(0.0, 1.0 - s)
+        }
+    };
+
     let mut raw = vec![[0.0f32; 4]; t_len * v_u];
     for t in 0..t_len {
         for vi in 0..v_u {
-            let w_v = res.double_value(&[t as i64, vi as i64, 0]).max(1.0);
-            let h_v = res.double_value(&[t as i64, vi as i64, 1]).max(1.0);
-            let xs = (xy.select(0, t as i64).select(0, vi as i64).select(1, 0) / w_v)
-                .clamp(0.0, 1.0);
-            let ys = (xy.select(0, t as i64).select(0, vi as i64).select(1, 1) / h_v)
-                .clamp(0.0, 1.0);
-            let u0 = xs.min().double_value(&[]) as f32;
-            let u1 = xs.max().double_value(&[]) as f32;
-            let v0 = ys.min().double_value(&[]) as f32;
-            let v1 = ys.max().double_value(&[]) as f32;
-            let side = ((u1 - u0).max(v1 - v0).max(0.05) * (1.0 + 2.0 * margin))
-                .clamp(min_side, max_side);
-            let cx = 0.5 * (u0 + u1);
-            let cy = 0.5 * (v0 + v1);
-            let x0 = (cx - 0.5 * side).clamp(0.0, 1.0 - side);
-            let y0 = (cy - 0.5 * side).clamp(0.0, 1.0 - side);
+            let rv = (t * v_u + vi) * 2;
+            let w_v = res_flat[rv].max(1.0);
+            let h_v = res_flat[rv + 1].max(1.0);
+            let base = (t * v_u + vi) * j_cnt * 2;
+
+            let (mut all_u0, mut all_u1, mut all_v0, mut all_v1) =
+                (1.0f32, 0.0f32, 1.0f32, 0.0f32);
+            let (mut cu0, mut cu1, mut cv0, mut cv1) = (1.0f32, 0.0f32, 1.0f32, 0.0f32);
+            let (mut au0, mut au1, mut av0, mut av1) = (1.0f32, 0.0f32, 1.0f32, 0.0f32);
+            let mut has_c = false;
+            for j in 0..j_cnt {
+                let u = (xy_flat[base + j * 2] / w_v).clamp(0.0, 1.0);
+                let v = (xy_flat[base + j * 2 + 1] / h_v).clamp(0.0, 1.0);
+                all_u0 = all_u0.min(u);
+                all_u1 = all_u1.max(u);
+                all_v0 = all_v0.min(v);
+                all_v1 = all_v1.max(v);
+                if j_ids.is_empty() || cluster_mask[j] {
+                    cu0 = cu0.min(u);
+                    cu1 = cu1.max(u);
+                    cv0 = cv0.min(v);
+                    cv1 = cv1.max(v);
+                    has_c = true;
+                }
+                if anc_mask[j] {
+                    au0 = au0.min(u);
+                    au1 = au1.max(u);
+                    av0 = av0.min(v);
+                    av1 = av1.max(v);
+                }
+            }
+            if !has_c {
+                cu0 = all_u0;
+                cu1 = all_u1;
+                cv0 = all_v0;
+                cv1 = all_v1;
+                au0 = all_u0;
+                au1 = all_u1;
+                av0 = all_v0;
+                av1 = all_v1;
+            }
+            let ax = 0.5 * (all_u0 + all_u1);
+            let ay = 0.5 * (all_v0 + all_v1);
+            let c_span = (cu1 - cu0).max(cv1 - cv0).max(0.05);
+            let a_span = (au1 - au0).max(av1 - av0).max(0.05);
+            let side = (a_span * (1.0 + 2.0 * margin)).clamp(min_side, max_side);
+            let pad_c = (margin * c_span).max(min_pad);
+            let req_u0 = (cu0 - pad_c).max(0.0);
+            let req_u1 = (cu1 + pad_c).min(1.0);
+            let req_v0 = (cv0 - pad_c).max(0.0);
+            let req_v1 = (cv1 + pad_c).min(1.0);
+            let x0 = place_1d(req_u0, req_u1, ax, side);
+            let y0 = place_1d(req_v0, req_v1, ay, side);
             raw[t * v_u + vi] = [x0, y0, x0 + side, y0 + side];
         }
     }
@@ -768,4 +846,53 @@ pub(super) fn boxes_mean_iou(a: &[[f32; 4]], b: &[[f32; 4]]) -> f32 {
         sum += inter / union;
     }
     sum / (a.len() as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anchor_cluster_roi_boxes_preserve_body_context_upright_and_inverted() {
+        let w2c = Tensor::from_slice(&[
+            1.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.9, 0.0, 1.0, 0.0, 5.0, 0.0, 0.0, 0.0, 1.0,
+        ])
+        .reshape([1, 1, 4, 4]);
+        let k = Tensor::from_slice(&[800.0f32, 0.0, 360.0, 0.0, 800.0, 360.0, 0.0, 0.0, 1.0])
+            .reshape([1, 1, 3, 3]);
+        let res = Tensor::from_slice(&[720.0f32, 720.0]).reshape([1, 1, 2]);
+        let j3d_up = Tensor::from_slice(&[
+            0.0f32, 0.0, 0.9, // 0: root
+            0.0, 0.0, 1.8, // 1: top
+            -0.15, 0.0, 0.4, // 2: L calf
+            0.15, 0.0, 0.4, // 3: R calf
+            -0.15, 0.0, 0.0, // 4: L foot
+            0.15, 0.0, 0.0, // 5: R foot
+        ])
+        .reshape([1, 6, 3]);
+        let cm = [false, false, true, true, true, true];
+        let b_up = compute_cluster_roi_boxes(&j3d_up, &cm, &[0], &w2c, &k, &res, 1.8, 2.2, 0.16, 5);
+        assert!(
+            b_up[0][1] < 0.35 && b_up[0][3] > 0.70 && b_up[0][3] < 0.80,
+            "unexpected upright anchor box: {:?}",
+            b_up[0]
+        );
+
+        let j3d_inv = Tensor::from_slice(&[
+            0.0f32, 0.0, 0.9, // 0: root
+            0.0, 0.0, 0.0, // 1: top inverted
+            -0.15, 0.0, 1.4, // 2: L calf
+            0.15, 0.0, 1.4, // 3: R calf
+            -0.15, 0.0, 1.8, // 4: L foot
+            0.15, 0.0, 1.8, // 5: R foot
+        ])
+        .reshape([1, 6, 3]);
+        let b_inv =
+            compute_cluster_roi_boxes(&j3d_inv, &cm, &[0], &w2c, &k, &res, 1.8, 2.2, 0.16, 5);
+        assert!(
+            b_inv[0][1] > 0.20 && b_inv[0][1] < 0.30 && b_inv[0][3] > 0.65,
+            "unexpected inverted anchor box: {:?}",
+            b_inv[0]
+        );
+    }
 }

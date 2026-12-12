@@ -23,7 +23,7 @@ pub const CORE_ARTIFACTS: &[ModelArtifact] = &[
     ModelArtifact {
         remote_path: "model_p4_mono.safetensors",
         local_rel: "model_p4_mono.safetensors",
-        expected_sha256: Some("8c62c4b54f8dee94c471644be22f8b13a2218f19b6c87bd349c5180e5b753756"),
+        expected_sha256: Some("bd9cda0fda275359c7ca4e1ab64c62b0e8cbb6d14f6c07721b1f90562048b29f"),
         description: "MoveDaRig unified stereo + monocular weights (FP32 safetensors, ~228 MB)",
     },
     ModelArtifact {
